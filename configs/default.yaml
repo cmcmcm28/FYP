@@ -1,0 +1,67 @@
+# Stage 1 configuration (local Windows laptop). CLI arguments override these values.
+# Relative paths are resolved against the project root (the folder containing configs/).
+# For Google Colab, use configs/colab.yaml instead.
+
+paths:
+  # Raw data is READ-ONLY: the pipeline never writes inside raw_root.
+  raw_root: "../Datasets"
+  # NIfTI copies of non-NIfTI datasets (HiPaS .npz) are written here instead.
+  converted_root: "data_converted"
+  results_root: "results"
+
+datasets:
+  parse2022:
+    folder: "Parse 2022 Dataset"
+    format: nifti
+  hipas:
+    folder: "HiPaS Dataset"
+    format: npz
+    layout:               # sub-folder names differ between the local and Zenodo/Drive copies
+      ct_dir: "Ct Scans"
+      artery_dir: "Annotations/Artery"
+      vein_dir: "Annotations/Vein"
+    # The .npz files carry no geometry. Spacing is taken from HiPaS metadata.xlsx
+    # (Zenodo record 14879605); orientation is derived in src/io.py:hipas_affine.
+    spacing_csv: "configs/hipas_spacing.csv"
+
+# The same CT scans appear in both datasets (found by voxel comparison during inspection).
+# Stage 1 processes both copies; evaluation stages must not count them as independent cases.
+duplicates:
+  - {hipas: "001", parse2022: "PA000005", note: "voxel-identical; HiPaS drops 0 slices"}
+  - {hipas: "002", parse2022: "PA000016", note: "voxel-identical; HiPaS drops last slice"}
+
+totalseg:
+  device: auto        # auto | gpu | cpu  (auto = gpu if a CUDA PyTorch build sees a GPU)
+  fast: false         # true = 3 mm "total" model for quick CPU tests. Vessel tasks always run full-res.
+  nr_threads: 1       # resampling/saving worker processes; >1 needs much more RAM (each holds a full volume)
+  # Structures requested from the "total" task (roi_subset). Validated against the
+  # installed TotalSegmentator at runtime; names that don't exist are dropped with a warning.
+  # (TotalSegmentator 2.18 has no "pulmonary_artery" class in the total task.)
+  total_roi_subset:
+    - lung_upper_lobe_left
+    - lung_lower_lobe_left
+    - lung_upper_lobe_right
+    - lung_middle_lobe_right
+    - lung_lower_lobe_right
+    - trachea
+    - heart
+    - pulmonary_vein
+    - aorta
+    - superior_vena_cava
+  # Lung vessel models to run:
+  #   lung_vessels_LEGACY -> lung_vessels (arteries AND veins together) + lung_trachea_bronchia
+  #   lung_vessels        -> lung_airways, lung_airways_wall, lung_arteries, lung_veins (newer model;
+  #                          its artery/vein output is kept as a candidate for the later A/V stage)
+  vessel_tasks:
+    - lung_vessels_LEGACY
+    - lung_vessels
+
+qc:
+  # Plausibility ranges used only to raise flags; they do not change any mask.
+  lung_volume_ml: [1500, 9000]     # whole-lung volume on adult chest CT
+  right_left_ratio: [0.7, 1.8]     # right lung is normally ~10-20% larger than left
+  min_component_ml: 1.0            # components smaller than this are counted as "small fragments"
+  min_vessel_inside_lung: 0.80     # share of lung-vessel voxels expected inside the dilated lung mask
+
+run:
+  overwrite: false    # false = skip finished cases (lets a crashed batch resume)

@@ -1,0 +1,102 @@
+"""Stage 1: derived anatomical masks built from TotalSegmentator outputs.
+
+Every mask is re-saved with the CT's own affine and header (io.save_mask_like),
+so all outputs overlay the CT exactly in 3D Slicer regardless of what header
+TotalSegmentator happened to write.
+"""
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+import nibabel as nib
+import numpy as np
+
+from . import io
+
+log = logging.getLogger(__name__)
+
+LOBES_LEFT = ["lung_upper_lobe_left", "lung_lower_lobe_left"]
+LOBES_RIGHT = ["lung_upper_lobe_right", "lung_middle_lobe_right", "lung_lower_lobe_right"]
+CENTRAL = ["trachea", "heart", "pulmonary_vein", "aorta", "superior_vena_cava"]
+
+# New lung_vessels model outputs -> file names in candidate_av/. Prefixed with "totalseg_"
+# because they are one *candidate* artery/vein method to be evaluated later, not ground truth.
+NEW_MODEL_CLASSES = ["lung_arteries", "lung_veins", "lung_airways", "lung_airways_wall"]
+
+
+def load_class(seg_dir: Path, name: str, ref: nib.Nifti1Image) -> np.ndarray | None:
+    """Load one TotalSegmentator class as a boolean array, or None if it wasn't produced."""
+    path = seg_dir / f"{name}.nii.gz"
+    if not path.exists():
+        return None
+    arr = np.asanyarray(nib.load(str(path)).dataobj) > 0
+    if arr.shape != ref.shape[:3]:
+        raise ValueError(f"{path.name}: shape {arr.shape} differs from CT {ref.shape[:3]}")
+    return arr
+
+
+def union(arrays: list[np.ndarray | None]) -> np.ndarray | None:
+    present = [a for a in arrays if a is not None]
+    return np.logical_or.reduce(present) if present else None
+
+
+def build_stage1_masks(ct: nib.Nifti1Image, raw_dirs: dict[str, Path], case_dir: Path) -> dict:
+    """Create all Stage 1 masks for one case.
+
+    raw_dirs maps TotalSegmentator task name -> its raw output folder
+    (keys: "total", optionally "lung_vessels_LEGACY", "lung_vessels").
+    Returns {mask_name: {"path": ..., "source": ...}} describing what was written.
+    """
+    masks_dir, cand_dir = case_dir / "masks", case_dir / "candidate_av"
+    written: dict[str, dict] = {}
+
+    def save(name: str, arr: np.ndarray | None, source: str, folder: Path = masks_dir) -> None:
+        if arr is None:
+            log.warning("  %s: no input available, not written", name)
+            return
+        path = folder / f"{name}.nii.gz"
+        io.save_mask_like(arr, ct, path)
+        written[name] = {"path": str(path), "source": source}
+
+    total = raw_dirs["total"]
+    lobes = {n: load_class(total, n, ct) for n in LOBES_LEFT + LOBES_RIGHT}
+
+    # Lobes individually: needed later for per-lobe vessel statistics.
+    for n, arr in lobes.items():
+        save(n, arr, f"total:{n}")
+
+    # Left/right/whole lung = unions of lobes. Built from lobes (not a separate model)
+    # so that left + right = whole exactly.
+    save("lung_left", union([lobes[n] for n in LOBES_LEFT]), "union of left lobes")
+    save("lung_right", union([lobes[n] for n in LOBES_RIGHT]), "union of right lobes")
+    save("lung_whole", union(list(lobes.values())), "union of 5 lobes")
+
+    central = {n: load_class(total, n, ct) for n in CENTRAL}
+    for n, arr in central.items():
+        if arr is not None:
+            save(n, arr, f"total:{n}")
+
+    # Airway = trachea (total task) + bronchial tree (legacy vessel task). The "total" trachea
+    # covers the extrapulmonary part; the legacy model covers the bronchi inside the lungs.
+    legacy = raw_dirs.get("lung_vessels_LEGACY")
+    bronchia = load_class(legacy, "lung_trachea_bronchia", ct) if legacy else None
+    save("airway", union([central["trachea"], bronchia]),
+         "total:trachea | lung_vessels_LEGACY:lung_trachea_bronchia")
+
+    # Combined lung vessel mask. This contains arteries AND veins (no separation);
+    # it is named "vessels_combined" so it is never mistaken for an artery mask.
+    new = raw_dirs.get("lung_vessels")
+    if legacy:
+        save("vessels_combined", load_class(legacy, "lung_vessels", ct),
+             "lung_vessels_LEGACY:lung_vessels (arteries + veins together)")
+    elif new:
+        save("vessels_combined", union([load_class(new, "lung_arteries", ct), load_class(new, "lung_veins", ct)]),
+             "lung_vessels:lung_arteries | lung_veins")
+
+    # New model outputs, kept separately for the later artery/vein evaluation stage.
+    if new:
+        for n in NEW_MODEL_CLASSES:
+            save(f"totalseg_{n}", load_class(new, n, ct), f"lung_vessels:{n}", cand_dir)
+
+    return written

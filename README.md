@@ -1,0 +1,154 @@
+# FYP pulmonary vessel pipeline: Stage 1 (anatomical masks)
+
+Stage 1 prepares chest CT data and builds anatomical masks with
+[TotalSegmentator](https://github.com/wasserth/TotalSegmentator): lung lobes, left/right/whole lung,
+airway, central vessels/heart, and a combined lung-vessel mask. These masks are the inputs for the
+later stages (Frangi baseline, artery/vein separation, evaluation).
+
+```
+Pipeline/                     (= "fyp/")
+├── src/          io.py, config.py, totalseg_runner.py, masks.py, qc.py, stage1.py, viz.py
+│                 frangi.py, av_separation.py, evaluation.py  <- placeholders for later stages
+├── scripts/      inspect_data.py, run_stage1.py, slurm_stage1.sh
+├── notebooks/    01_inspect_data.ipynb, 02_stage1_single_case.ipynb
+├── configs/      default.yaml (laptop), colab.yaml, hipas_spacing.csv
+├── results/      outputs, one folder per case (git-ignored)
+├── data_converted/  NIfTI copies of HiPaS .npz files (git-ignored)
+└── requirements.txt, requirements-lock.txt
+```
+
+The raw data folder (`../Datasets`) is **read-only**: nothing writes inside it.
+
+## Data notes (from the inspection step)
+
+| | PARSE2022 | HiPaS |
+|---|---|---|
+| format | NIfTI `.nii.gz` | `.npz`, one int16 array `data`, **no geometry** |
+| labels | artery {0,1} | artery {0,1}, vein {0,1} |
+| spacing | in header (e.g. 0.6465 × 0.6465 × 1.0 mm) | from `metadata.xlsx` on [Zenodo 14879605](https://zenodo.org/records/14879605) → `configs/hipas_spacing.csv` (250 cases) |
+| orientation | LPS | PLS (first two axes swapped relative to PARSE) |
+
+* **HiPaS geometry.** The `.npz` files have no spacing or orientation. Spacing comes from the
+  Zenodo `metadata.xlsx`. Orientation was worked out by comparing voxels with PARSE (next point). HiPaS
+  volumes are converted to NIfTI in `data_converted/hipas/<id>/` with that geometry (origin set to 0).
+* **The datasets overlap.** HiPaS 001 and 002 are voxel-identical to PARSE PA000005 and PA000016
+  (HiPaS 002 has one slice fewer). Their artery annotations differ (Dice 0.88 / 0.84).
+  Both copies are processed, but the pairs are listed under `duplicates` in the config, and
+  **evaluation must not count them as independent cases**.
+
+## Setup
+
+### Windows laptop (CPU)
+```powershell
+cd "Final Year Project\Pipeline"
+py -3.10 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install torch==2.14.1             # CPU build
+pip install -r requirements.txt       # do NOT pip install nnunetv2 separately
+```
+Model weights (a few hundred MB per task) are downloaded on first use into
+`%USERPROFILE%\.totalsegmentator`. The MX450 GPU (2 GB) is too small for TotalSegmentator, so the
+laptop uses the CPU. Measured on PA000005 (16 GB RAM, 8 threads, `--fast`): `total` ≈ 2 min,
+`lung_vessels_LEGACY` ≈ 13 min, `lung_vessels` ≈ 16 min, so **≈ 31 min per case**. Without
+`--fast` the `total` task takes longer. Keep `nr_threads: 1` on the laptop: TotalSegmentator's
+default of 6 saving workers ran out of RAM.
+
+### Google Colab (GPU)
+```python
+from google.colab import drive; drive.mount('/content/drive')
+!git clone <your repo> /content/fyp   # or copy the Pipeline folder to Drive
+%cd /content/fyp
+!pip install -r requirements.txt      # keeps Colab's CUDA PyTorch
+```
+Edit the `TODO` paths in `configs/colab.yaml`, then run the scripts with `--config configs/colab.yaml`.
+
+### University cluster (SLURM)
+Create the same venv with a CUDA PyTorch build. Edit the `TODO` lines in `scripts/slurm_stage1.sh`
+(partition, modules, paths), then:
+```bash
+python scripts/run_stage1.py --dataset all --list   # shows case indices
+sbatch --array=0-6 scripts/slurm_stage1.sh          # one array task per case
+```
+
+## Running
+
+```powershell
+# 1. Inspect the raw data (read-only): writes results/inspection/inspection.json and preview PNGs
+python scripts/inspect_data.py
+
+# 2. One case, quick test (fast = 3 mm "total" model; the vessel models always run at full resolution)
+python scripts/run_stage1.py --dataset parse2022 --case PA000005 --fast
+
+# 3. Full batch. Finished cases are skipped, so re-running resumes after a crash.
+python scripts/run_stage1.py --dataset all
+python scripts/run_stage1.py --dataset hipas --overwrite      # redo even if finished
+```
+
+| option | meaning |
+|---|---|
+| `--config` | YAML config (default `configs/default.yaml`) |
+| `--raw-root`, `--results-root`, `--converted-root` | override paths |
+| `--dataset` | `parse2022`, `hipas` or `all` |
+| `--case ID` / `--case-index N` | single case by id / by position (for SLURM arrays) |
+| `--device` | `auto` (default), `gpu`, `cpu`. On GPU out-of-memory, a task is retried on CPU |
+| `--fast` | low-resolution `total` model, for testing only |
+| `--overwrite` | redo finished cases (default: skip) |
+| `--list` | list selected cases and whether they are done |
+
+A failed case is logged (`results/logs/`, `results/stage1_summary.csv`) and the batch carries on.
+The failed case is not marked done, so the next run retries it.
+
+## What Stage 1 does (per case)
+
+1. **Prepare.** PARSE is used directly. HiPaS `.npz` is converted to NIfTI with spacing from the table.
+2. **TotalSegmentator `total`** with `roi_subset` = 5 lobes, trachea, heart, pulmonary_vein, aorta,
+   superior_vena_cava. Names are checked against the installed version. (2.18.0 has **no
+   `pulmonary_artery`** class in `total`.)
+3. **`lung_vessels_LEGACY`** produces `lung_vessels` (arteries **and** veins together) and
+   `lung_trachea_bronchia`. In TotalSegmentator 2.18 this is the model your project brief calls
+   "lung_vessels".
+4. **`lung_vessels`** (newer model) produces `lung_airways`, `lung_airways_wall`, `lung_arteries` and
+   `lung_veins`. These are kept in `candidate_av/` as one candidate method for the later artery/vein stage.
+5. **Derived masks:** whole lung = union of 5 lobes; left = 2 left lobes; right = 3 right lobes;
+   airway = trachea ∪ trachea/bronchia.
+6. **Saving.** Every mask is saved with the **CT's own affine and header**.
+7. **QC** (`qc.json`, `qc.csv`), run on the saved files:
+   * per-mask checks: geometry matches the CT, values are binary, voxel count, volume (mL), empty;
+   * connected components for the lung and vessel masks;
+   * flags for: lung volume outside 1.5–9 L, right/left ratio outside 0.7–1.8, more than one sizeable
+     component per lung, and less than 80% of vessel voxels inside the (dilated) lung.
+
+### Outputs
+```
+results/<dataset>/<case_id>/
+    ct_metadata.json     shape, spacing, origin, orientation, affine, source + ground-truth paths
+    masks/               lung_whole, lung_left, lung_right, 5 lobes, trachea, airway,
+                         vessels_combined (arteries+veins), heart, pulmonary_vein, aorta, superior_vena_cava
+    candidate_av/        totalseg_lung_arteries, totalseg_lung_veins, totalseg_lung_airways, totalseg_lung_airways_wall
+    totalseg_raw/<task>/ untouched TotalSegmentator output
+    qc.json, qc.csv      quality checks
+    stage1.log           log for this case
+    stage1_done.json     written last: timings, QC summary, software versions
+results/logs/stage1_<time>.log    run log (TotalSegmentator, nnU-Net, PyTorch, CUDA versions at the top)
+results/stage1_summary.csv        one row per processed case
+```
+
+## Viewing in 3D Slicer
+
+1. **File → Add Data** and choose the CT:
+   * PARSE: the original `Datasets/.../image/<case>.nii.gz`;
+   * HiPaS: `data_converted/hipas/<id>/ct.nii.gz`.
+
+   The path is also in `ct_metadata.json` → `ct_nifti`.
+2. In the same dialog, add masks from `results/<dataset>/<case>/masks/`. Tick **Show Options →
+   LabelMap** for each mask, or load them as a **Segmentation** for 3D rendering.
+3. Masks have the same geometry as the CT, so they overlay without any registration. In the
+   Segmentations module, **Show 3D** renders the lungs, airway and vessels.
+4. Ground truth for HiPaS is in `data_converted/hipas/<id>/gt_artery.nii.gz` and `gt_vein.nii.gz`.
+
+## Later stages (not implemented)
+
+* `src/frangi.py`: Frangi vesselness inside `masks/lung_whole`, with `masks/airway` removed.
+* `src/av_separation.py`: artery/vein methods. Outputs go in `results/<ds>/<case>/av/<method>/`.
+* `src/evaluation.py`: comparison with ground truth (watch the HiPaS/PARSE duplicates).

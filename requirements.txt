@@ -1,0 +1,18 @@
+# Top-level dependencies, pinned to the versions tested on 2026-10-23 (Python 3.10).
+# The complete environment (every sub-dependency) is in requirements-lock.txt.
+#
+# PyTorch is NOT listed: install the right build for the machine first.
+#   CPU only (Windows laptop):  pip install torch==2.14.1
+#   CUDA (cluster):             see https://pytorch.org/get-started/locally/ for the matching index URL
+#   Colab:                      keep Colab's preinstalled CUDA build
+# Do NOT install nnunetv2 separately: TotalSegmentator pins the version it needs (2.8.1 here).
+TotalSegmentator==2.18.0
+nibabel==5.4.2
+SimpleITK==2.5.6
+numpy==2.2.6
+scipy==1.15.3
+pandas==2.3.3
+pyyaml==6.0.3
+matplotlib==3.10.9
+notebook==7.6.3
+ipykernel==7.3.0

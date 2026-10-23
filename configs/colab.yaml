@@ -1,0 +1,55 @@
+# Stage 1 configuration for Google Colab (GPU runtime), data on Google Drive.
+# Mount Drive first:  from google.colab import drive; drive.mount('/content/drive')
+# TODO: check these paths against your Drive. HiPaS is in a folder called "HiPas"
+# (sub-folders ct_scan/ct_scan and annotation/annotation/{artery,vein}); the location of
+# PARSE2022 on Drive is not known yet.
+
+paths:
+  raw_root: "/content/drive/MyDrive/FYP/data"          # TODO: folder that contains the dataset folders
+  converted_root: "/content/fyp_converted"              # local Colab disk: fast, deleted when the session ends
+  results_root: "/content/drive/MyDrive/FYP/results"    # on Drive so results survive the session
+
+datasets:
+  parse2022:
+    folder: "Parse 2022 Dataset"                         # TODO
+    format: nifti
+  hipas:
+    folder: "HiPas"
+    format: npz
+    layout:
+      ct_dir: "ct_scan/ct_scan"
+      artery_dir: "annotation/annotation/artery"
+      vein_dir: "annotation/annotation/vein"
+    spacing_csv: "configs/hipas_spacing.csv"
+
+duplicates:
+  - {hipas: "001", parse2022: "PA000005", note: "voxel-identical; HiPaS drops 0 slices"}
+  - {hipas: "002", parse2022: "PA000016", note: "voxel-identical; HiPaS drops last slice"}
+
+totalseg:
+  device: auto
+  fast: false
+  nr_threads: 2       # Colab has ~12 GB RAM on the standard GPU runtime; raise only on high-RAM runtimes
+  total_roi_subset:
+    - lung_upper_lobe_left
+    - lung_lower_lobe_left
+    - lung_upper_lobe_right
+    - lung_middle_lobe_right
+    - lung_lower_lobe_right
+    - trachea
+    - heart
+    - pulmonary_vein
+    - aorta
+    - superior_vena_cava
+  vessel_tasks:
+    - lung_vessels_LEGACY
+    - lung_vessels
+
+qc:
+  lung_volume_ml: [1500, 9000]
+  right_left_ratio: [0.7, 1.8]
+  min_component_ml: 1.0
+  min_vessel_inside_lung: 0.80
+
+run:
+  overwrite: false

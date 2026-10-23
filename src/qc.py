@@ -1,0 +1,126 @@
+"""Stage 1: quality checks on saved masks.
+
+Checks are run on the files as saved on disk (not on in-memory arrays), so they
+test exactly what will be opened in Slicer or by later stages.
+"""
+from __future__ import annotations
+
+import csv
+import json
+from pathlib import Path
+
+import nibabel as nib
+import numpy as np
+from scipy import ndimage
+
+# Masks whose fragmentation is informative: lungs should be one piece per side,
+# vessel trees should be few large pieces (many fragments = broken/noisy tree).
+COMPONENT_MASKS = {"lung_whole", "lung_left", "lung_right", "vessels_combined",
+                   "totalseg_lung_arteries", "totalseg_lung_veins"}
+VESSEL_MASKS = ["vessels_combined", "totalseg_lung_arteries", "totalseg_lung_veins"]
+# Only the LEGACY model is restricted to the lungs, so only it is flagged when vessels fall
+# outside them. The newer model also segments the central pulmonary arteries/veins (trunk,
+# hilum, left atrium inflow), which correctly lie outside the lung mask. In PARSE PA000005,
+# 45% of the ground-truth artery itself is outside the lungs. Its fraction is still reported.
+FLAG_OUTSIDE_LUNG = {"vessels_combined"}
+STRUCT_26 = ndimage.generate_binary_structure(3, 3)  # 26-connectivity: diagonal neighbours touch
+
+
+def components(mask: np.ndarray, voxel_ml: float, min_ml: float) -> dict:
+    """Connected-component summary of a binary mask."""
+    labels, n = ndimage.label(mask, structure=STRUCT_26)
+    if n == 0:
+        return {"n_components": 0, "n_components_ge_min": 0, "largest_component_share": None}
+    sizes = np.bincount(labels.ravel())[1:]
+    return {
+        "n_components": int(n),
+        # Components above min_ml; tiny specks are common and usually harmless.
+        "n_components_ge_min": int((sizes * voxel_ml >= min_ml).sum()),
+        "largest_component_share": round(float(sizes.max() / sizes.sum()), 4),
+    }
+
+
+def check_mask(path: Path, ct: nib.Nifti1Image, min_component_ml: float) -> tuple[dict, np.ndarray]:
+    img = nib.load(str(path))
+    arr = np.asanyarray(img.dataobj) > 0
+    voxel_ml = float(np.prod(ct.header.get_zooms()[:3])) / 1000.0  # mm^3 -> mL
+    rec = {
+        "mask": path.name.removesuffix(".nii.gz"),
+        "folder": path.parent.name,
+        "shape_match": img.shape[:3] == ct.shape[:3],
+        "spacing_match": bool(np.allclose(img.header.get_zooms()[:3], ct.header.get_zooms()[:3], atol=1e-5)),
+        "affine_match": bool(np.allclose(img.affine, ct.affine, atol=1e-5)),
+        "values": sorted(int(v) for v in np.unique(np.asanyarray(img.dataobj))),
+        "voxels": int(arr.sum()),
+        "volume_ml": round(float(arr.sum()) * voxel_ml, 2),
+    }
+    rec["empty"] = rec["voxels"] == 0
+    if rec["mask"] in COMPONENT_MASKS:
+        rec.update(components(arr, voxel_ml, min_component_ml))
+    return rec, arr
+
+
+def run_qc(case_dir: Path, ct: nib.Nifti1Image, qc_cfg: dict) -> dict:
+    """QC every mask in masks/ and candidate_av/, then add case-level plausibility flags."""
+    rows, arrays = [], {}
+    for folder in ("masks", "candidate_av"):
+        for path in sorted((case_dir / folder).glob("*.nii.gz")):
+            rec, arr = check_mask(path, ct, qc_cfg["min_component_ml"])
+            rows.append(rec)
+            arrays[rec["mask"]] = arr
+    by_name = {r["mask"]: r for r in rows}
+    flags: list[str] = []
+
+    for r in rows:
+        if not (r["shape_match"] and r["spacing_match"] and r["affine_match"]):
+            flags.append(f"{r['mask']}: geometry differs from CT")
+        if r["empty"]:
+            flags.append(f"{r['mask']}: EMPTY")
+        if not set(r["values"]) <= {0, 1}:
+            flags.append(f"{r['mask']}: non-binary values {r['values']}")
+
+    lung = by_name.get("lung_whole")
+    if lung:
+        lo, hi = qc_cfg["lung_volume_ml"]
+        if not lo <= lung["volume_ml"] <= hi:
+            flags.append(f"lung_whole volume {lung['volume_ml']:.0f} mL outside {lo}-{hi} mL")
+    left, right = by_name.get("lung_left"), by_name.get("lung_right")
+    ratio = None
+    if left and right and left["volume_ml"] > 0:
+        ratio = right["volume_ml"] / left["volume_ml"]
+        lo, hi = qc_cfg["right_left_ratio"]
+        if not lo <= ratio <= hi:
+            flags.append(f"right/left lung volume ratio {ratio:.2f} outside {lo}-{hi}")
+    for side in ("lung_left", "lung_right"):
+        r = by_name.get(side)
+        if r and r.get("n_components_ge_min", 1) > 1:
+            flags.append(f"{side}: {r['n_components_ge_min']} components >= {qc_cfg['min_component_ml']} mL (expected 1)")
+
+    # Vessels should lie inside the lungs. The lung mask is dilated by a few voxels because
+    # hilar vessels sit right at the lung boundary.
+    vessel_inside = {}
+    if "lung_whole" in arrays:
+        lung_dil = ndimage.binary_dilation(arrays["lung_whole"], iterations=3)
+        for v in VESSEL_MASKS:
+            if v in arrays and arrays[v].any():
+                frac = float((arrays[v] & lung_dil).sum() / arrays[v].sum())
+                vessel_inside[v] = round(frac, 4)
+                by_name[v]["fraction_inside_lung"] = round(frac, 4)
+                by_name[v]["percent_of_lung_volume"] = round(100 * by_name[v]["volume_ml"] / max(lung["volume_ml"], 1e-6), 2)
+                if v in FLAG_OUTSIDE_LUNG and frac < qc_cfg["min_vessel_inside_lung"]:
+                    flags.append(f"{v}: only {frac:.0%} of voxels inside the lung mask")
+
+    return {"masks": rows, "right_left_ratio": round(ratio, 3) if ratio else None,
+            "vessel_fraction_inside_lung": vessel_inside, "flags": flags, "passed": not flags}
+
+
+def save_qc(qc: dict, case_dir: Path) -> None:
+    """Write qc.json (everything) and qc.csv (one row per mask, for spreadsheets)."""
+    (case_dir / "qc.json").write_text(json.dumps(qc, indent=2))
+    cols = ["folder", "mask", "voxels", "volume_ml", "empty", "shape_match", "spacing_match", "affine_match",
+            "values", "n_components", "n_components_ge_min", "largest_component_share",
+            "fraction_inside_lung", "percent_of_lung_volume"]
+    with open(case_dir / "qc.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(qc["masks"])
