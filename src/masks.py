@@ -77,8 +77,9 @@ def build_stage1_masks(ct: nib.Nifti1Image, raw_dirs: dict[str, Path], case_dir:
         if arr is not None:
             save(n, arr, f"total:{n}")
 
-    # Airway = trachea (total task) + bronchial tree (legacy vessel task). The "total" trachea
-    # covers the extrapulmonary part; the legacy model covers the bronchi inside the lungs.
+    # Airway = trachea (total task) + trachea/bronchi (legacy vessel task). Both include the
+    # trachea, but the "total" model marks it more fully; only the legacy model follows the
+    # bronchi down into the lungs. The union keeps both, counting the overlap once.
     legacy = raw_dirs.get("lung_vessels_LEGACY")
     bronchia = load_class(legacy, "lung_trachea_bronchia", ct) if legacy else None
     save("airway", union([central["trachea"], bronchia]),
