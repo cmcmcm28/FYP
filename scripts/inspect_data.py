@@ -22,7 +22,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # project root, so `src` is a package
-from src import io
+from src import io, prepare
 from src.config import load_config
 
 
@@ -64,7 +64,7 @@ def save_preview(vol: np.ndarray, labs: dict[str, np.ndarray], title: str, path:
     plt.close(fig)
 
 
-def inspect_case(case: io.Case, out_dir: Path) -> dict:
+def inspect_case(case: prepare.Case, out_dir: Path) -> dict:
     rec: dict = {"dataset": case.dataset, "case_id": case.case_id,
                  "image_file": str(case.image), "format": case.fmt}
     if case.fmt == "nifti":
@@ -133,7 +133,7 @@ def main() -> None:
 
     records = []
     for name, dcfg in cfg["datasets"].items():
-        for case in io.find_cases(name, dcfg, raw):
+        for case in prepare.find_cases(name, dcfg, raw):
             print(f"inspecting {name}/{case.case_id} ...", flush=True)
             records.append(inspect_case(case, out_dir))
 

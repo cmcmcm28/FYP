@@ -1,9 +1,15 @@
-"""Stage 1: run TotalSegmentator tasks on one CT.
+"""Step 3+4 - Run TotalSegmentator (anatomy and lung vessels) on one CT.
 
-Thin wrapper around TotalSegmentator's Python API that
-  * validates class names against the INSTALLED version (they change between releases),
-  * picks the device (GPU if usable, otherwise CPU), falling back to CPU on GPU out-of-memory,
-  * records software versions so every run can be reproduced.
+What: runs the "total" task (lobes, trachea, heart, aorta, pulmonary vein, SVC) and the
+      lung-vessel tasks (lung_vessels_LEGACY, lung_vessels) and keeps their raw output.
+Why:  TotalSegmentator is the pre-trained AI model that produces the anatomy this project
+      starts from. This thin wrapper around its Python API
+        * validates class names against the INSTALLED version (they change between releases),
+        * picks the device (GPU if usable, otherwise CPU), falling back to CPU on GPU out-of-memory,
+        * records software versions so every run can be reproduced,
+        * marks each finished task with a .done file so an interrupted run is redone, not reused.
+In:   the prepared NIfTI CT; the "totalseg" config block.
+Out:  results/<dataset>/<case>/totalseg_raw/<task>/<class>.nii.gz (untouched model output).
 """
 from __future__ import annotations
 
@@ -106,3 +112,18 @@ def run_task(ct_path: Path, out_dir: Path, task: str, device: str, fast: bool = 
             raise
     done.touch()
     return out_dir
+
+
+def run_all_tasks(ts_cfg: dict, ct_path: Path, raw_dir: Path, device: str, fast: bool) -> dict[str, Path]:
+    """Run the "total" task (with roi_subset) and every configured vessel task.
+
+    Returns {task name: its raw output folder}, the input for masks.build_stage1_masks.
+    """
+    roi = validate_roi_subset(ts_cfg["total_roi_subset"], "total")
+    log.info("  total-task classes used: %s", roi)
+    nthr = ts_cfg.get("nr_threads", 1)
+    raw_dirs = {"total": run_task(ct_path, raw_dir / "total", "total", device, fast, roi, nthr)}
+    for task in ts_cfg["vessel_tasks"]:
+        log.info("  %s classes: %s", task, task_classes(task))
+        raw_dirs[task] = run_task(ct_path, raw_dir / task, task, device, fast, None, nthr)
+    return raw_dirs

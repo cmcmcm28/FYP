@@ -1,8 +1,13 @@
-"""Stage 1: derived anatomical masks built from TotalSegmentator outputs.
+"""Derived masks - combine TotalSegmentator outputs into the Stage 1 masks.
 
-Every mask is re-saved with the CT's own affine and header (io.save_mask_like),
-so all outputs overlay the CT exactly in 3D Slicer regardless of what header
-TotalSegmentator happened to write.
+What: copies the lobes and central structures, builds left/right/whole lung as unions of
+      lobes, airway = trachea + bronchi, and the combined lung-vessel mask; keeps the newer
+      model's artery/vein/airway output separately as a candidate for the later A/V stage.
+Why:  later stages need whole-lung, airway and vessel masks, not 20 separate model classes.
+      Every mask is re-saved with the CT's own affine and header (io.save_mask_like), so all
+      outputs overlay the CT exactly in 3D Slicer, whatever header TotalSegmentator wrote.
+In:   the CT image; {task: raw output folder} from totalseg_runner.run_all_tasks.
+Out:  results/<dataset>/<case>/masks/*.nii.gz and candidate_av/*.nii.gz.
 """
 from __future__ import annotations
 

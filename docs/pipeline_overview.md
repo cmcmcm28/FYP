@@ -38,7 +38,8 @@ not the code.
 
 ### ② Make the scan readable
 
-**File:** [`src/io.py`](../src/io.py), which loads and saves files.
+**File:** [`src/prepare.py`](../src/prepare.py), which finds and converts the scans (using the
+file helpers in [`src/io.py`](../src/io.py)).
 
 - **PARSE2022** scans are already in NIfTI format (`.nii.gz`), the standard medical-image format
   that stores voxel size and orientation. They are used as-is.
@@ -82,7 +83,7 @@ exactly with the CT when both are opened in 3D Slicer.
 
 ### ⑤ Check quality
 
-**File:** [`src/qc.py`](../src/qc.py), an automatic sanity check.
+**File:** [`src/qc_output.py`](../src/qc_output.py), an automatic sanity check.
 
 For every mask it asks:
 
@@ -98,9 +99,10 @@ Anything unusual is **flagged** in the report. The QC step never changes a mask;
 
 ### ⑥ Save and mark done
 
-**File:** [`src/stage1.py`](../src/stage1.py), the coordinator.
+**File:** [`src/summary.py`](../src/summary.py). The order of the steps for one scan is in
+`process_case()` in [`scripts/run_stage1.py`](../scripts/run_stage1.py).
 
-This file calls steps ② to ⑤ in the right order for one scan. When everything succeeds, it writes
+When everything succeeds, it writes
 a "done" file (`stage1_done.json`). If the laptop crashes halfway through a batch, the next run sees
 which scans have no "done" file and continues from there instead of starting over.
 
@@ -109,15 +111,14 @@ which scans have no "done" file and continues from there instead of starting ove
 ## How the files relate
 
 ```
-scripts/run_stage1.py        ← you run this; loops over all scans
+scripts/run_stage1.py        ← you run this; main() loops over all scans,
+        │                      process_case() does steps ②–⑥ for ONE scan
         │
-        ▼
-src/stage1.py                ← coordinator: does steps ②–⑥ for ONE scan
-        │
-        ├── src/io.py                ② load / convert / save files
+        ├── src/prepare.py           ①② find / convert scans (file helpers in src/io.py)
         ├── src/totalseg_runner.py   ③ run the AI
         ├── src/masks.py             ④ combine masks
-        └── src/qc.py                ⑤ check quality
+        ├── src/qc_output.py         ⑤ check quality
+        └── src/summary.py           ⑥ save & mark done, summary table
 
 configs/default.yaml         ← settings, read by all of the above
 ```

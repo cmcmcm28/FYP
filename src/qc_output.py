@@ -1,17 +1,27 @@
-"""Stage 1: quality checks on saved masks.
+"""Step 5 - QC 2: quality checks on the saved masks (after segmentation).
 
-Checks are run on the files as saved on disk (not on in-memory arrays), so they
-test exactly what will be opened in Slicer or by later stages.
+What: for every mask: same grid as the CT, empty or not, binary, volume, number of
+      connected pieces; then case-level plausibility: lung volume, right/left ratio,
+      lungs in one piece, vessels inside the lung.
+Why:  to catch broken or implausible segmentations before later stages use them.
+      Checks only READ masks and raise flags; they never change a mask. Checks run on
+      the files as saved on disk (not in-memory arrays), so they test exactly what will
+      be opened in Slicer or by later stages.
+In:   results/<dataset>/<case>/masks/ and candidate_av/; the CT; the "qc" config block.
+Out:  qc.json (everything) and qc.csv (one row per mask) in the case folder.
 """
 from __future__ import annotations
 
 import csv
 import json
+import logging
 from pathlib import Path
 
 import nibabel as nib
 import numpy as np
 from scipy import ndimage
+
+log = logging.getLogger(__name__)
 
 # Masks whose fragmentation is informative: lungs should be one piece per side,
 # vessel trees should be few large pieces (many fragments = broken/noisy tree).
@@ -115,7 +125,9 @@ def run_qc(case_dir: Path, ct: nib.Nifti1Image, qc_cfg: dict) -> dict:
 
 
 def save_qc(qc: dict, case_dir: Path) -> None:
-    """Write qc.json (everything) and qc.csv (one row per mask, for spreadsheets)."""
+    """Write qc.json (everything) and qc.csv (one row per mask, for spreadsheets); log the flags."""
+    for f in qc["flags"]:
+        log.warning("  QC flag: %s", f)
     (case_dir / "qc.json").write_text(json.dumps(qc, indent=2))
     cols = ["folder", "mask", "voxels", "volume_ml", "empty", "shape_match", "spacing_match", "affine_match",
             "values", "n_components", "n_components_ge_min", "largest_component_share",

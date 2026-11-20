@@ -7,7 +7,8 @@ later stages (Frangi baseline, artery/vein separation, evaluation).
 
 ```
 Pipeline/                     (= "fyp/")
-├── src/          io.py, config.py, totalseg_runner.py, masks.py, qc.py, stage1.py, viz.py
+├── src/          one file per Stage 1 step: prepare.py, totalseg_runner.py, masks.py, qc_output.py,
+│                 summary.py; shared helpers: io.py, config.py, viz.py
 │                 frangi.py, av_separation.py, evaluation.py  <- placeholders for later stages
 ├── scripts/      inspect_data.py, run_stage1.py, slurm_stage1.sh
 ├── notebooks/    01_inspect_data.ipynb, 02_stage1_single_case.ipynb

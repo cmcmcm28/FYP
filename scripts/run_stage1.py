@@ -1,4 +1,13 @@
-"""Stage 1 batch runner: TotalSegmentator lung / airway / vessel masks for every case.
+"""Stage 1 runner: TotalSegmentator lung / airway / vessel masks for every case.
+
+Read this file top to bottom: main() is the batch (config -> cases -> loop) and
+process_case() is the list of steps for one case. Each step lives in its own file in src/:
+    1 prepare.py          find cases, convert HiPaS .npz to NIfTI, record CT metadata
+    2 (QC 1, planned)     checks on the prepared CT and labels
+    3+4 totalseg_runner.py  TotalSegmentator: anatomy ("total") and lung vessels
+      masks.py            combine model outputs into lung / airway / vessel masks
+    5 qc_output.py        QC 2: checks on the saved masks (flags only, never edits a mask)
+    6 summary.py          done marker, logs, results/stage1_summary.csv
 
 Examples (run from the project root, with the venv active):
     # one case, quick CPU test
@@ -13,7 +22,6 @@ Examples (run from the project root, with the venv active):
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import logging
 import sys
@@ -22,8 +30,10 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # project root, so `src` is a package
-from src import io, stage1, totalseg_runner
+from src import io, masks, prepare, qc_output, summary, totalseg_runner
 from src.config import apply_overrides, load_config
+
+log = logging.getLogger("run_stage1")
 
 
 def parse_args() -> argparse.Namespace:
@@ -42,94 +52,81 @@ def parse_args() -> argparse.Namespace:
     return ap.parse_args()
 
 
-def select_cases(cfg: dict, dataset: str, case_id: str | None, index: int | None) -> list[io.Case]:
-    names = list(cfg["datasets"]) if dataset == "all" else [dataset]
-    unknown = [n for n in names if n not in cfg["datasets"]]
-    if unknown:
-        sys.exit(f"unknown dataset(s) {unknown}; choose from {list(cfg['datasets'])} or 'all'")
-    cases = [c for n in names for c in io.find_cases(n, cfg["datasets"][n], cfg["paths"]["raw_root"])]
-    if case_id:
-        cases = [c for c in cases if c.case_id == case_id]
-        if not cases:
-            sys.exit(f"case '{case_id}' not found in {names}")
-    if index is not None:
-        if not 0 <= index < len(cases):
-            sys.exit(f"--case-index {index} out of range (0..{len(cases) - 1})")
-        cases = [cases[index]]
-    return cases
+def process_case(cfg: dict, case: prepare.Case, device: str, fast: bool = False, overwrite: bool = False) -> dict:
+    """Stage 1 for one case. Returns its summary (also saved as stage1_done.json)."""
+    case_dir = summary.case_dir_for(cfg, case)
+    if summary.is_done(cfg, case) and not overwrite:
+        log.info("[%s/%s] already done, skipping", case.dataset, case.case_id)
+        return summary.load_done(case_dir)
+    summary.start_case_dir(case_dir, overwrite)
 
+    with summary.case_log(case_dir):
+        t0 = time.time()
+        log.info("[%s/%s] start (device=%s, fast=%s)", case.dataset, case.case_id, device, fast)
 
-def setup_logging(results_root: Path) -> Path:
-    log_dir = results_root / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    log_file = log_dir / f"stage1_{time.strftime('%Y%m%d_%H%M%S')}.log"
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
-                        handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler(log_file)])
-    return log_file
+        # 1. Prepare: NIfTI CT (HiPaS converted) + metadata
+        nifti_case = prepare.prepare_case(cfg, case)
+        ct = io.load_nifti(nifti_case.image)
+        meta = prepare.write_ct_metadata(case, nifti_case, ct, case_dir)
+        log.info("  CT shape=%s spacing=%s orientation=%s", meta["shape"], meta["spacing_mm"], meta["orientation"])
 
+        # 2. QC 1 on the prepared input: not implemented yet
 
-def append_summary(results_root: Path, row: dict) -> None:
-    """One line per processed case across all runs, so batch progress is easy to review."""
-    path = results_root / "stage1_summary.csv"
-    cols = ["time", "dataset", "case_id", "status", "seconds", "device", "fast", "qc_passed",
-            "lung_whole_ml", "vessels_combined_ml", "qc_flags", "error"]
-    new = not path.exists()
-    with open(path, "a", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
-        if new:
-            w.writeheader()
-        w.writerow({"time": time.strftime("%Y-%m-%d %H:%M:%S"), **row,
-                    "qc_flags": "; ".join(row.get("qc_flags", []))})
+        # 3+4. TotalSegmentator: anatomy ("total") and lung vessels
+        raw_dirs = totalseg_runner.run_all_tasks(cfg["totalseg"], nifti_case.image, case_dir / "totalseg_raw",
+                                                 device, fast)
 
+        # Derived masks: lungs, airway, vessels
+        written = masks.build_stage1_masks(ct, raw_dirs, case_dir)
 
-def root_cause(e: BaseException) -> str:
-    """Describe the first exception in a chain. Clean-up errors (e.g. Windows temp-folder locks)
-    can otherwise hide the real failure, such as a MemoryError."""
-    chain = [e]
-    while chain[-1].__cause__ or chain[-1].__context__:
-        chain.append(chain[-1].__cause__ or chain[-1].__context__)
-    first = chain[-1]
-    return f"{type(first).__name__}: {first}" + (f" (then: {type(e).__name__}: {e})" if first is not e else "")
+        # 5. QC 2 on the saved masks (flags only)
+        qc = qc_output.run_qc(case_dir, ct, cfg["qc"])
+        qc_output.save_qc(qc, case_dir)
+
+        # 6. Summary + done marker (written last)
+        result = summary.write_case_summary(case, case_dir, device, fast, time.time() - t0, qc, written)
+        log.info("[%s/%s] done in %.0f s, QC %s", case.dataset, case.case_id, result["seconds"],
+                 "passed" if qc["passed"] else f"{len(qc['flags'])} flag(s)")
+        return result
 
 
 def main() -> None:
     args = parse_args()
     cfg = apply_overrides(load_config(args.config), args.raw_root, args.results_root, args.converted_root)
-    cases = select_cases(cfg, args.dataset, args.case, args.case_index)
+    cases = prepare.select_cases(cfg, args.dataset, args.case, args.case_index)
     if args.list:
         for i, c in enumerate(cases):
-            print(f"{i:4d}  {c.dataset:10} {c.case_id:10} {'done' if stage1.is_done(cfg, c) else ''}")
+            print(f"{i:4d}  {c.dataset:10} {c.case_id:10} {'done' if summary.is_done(cfg, c) else ''}")
         return
 
     fast = cfg["totalseg"]["fast"] if args.fast is None else args.fast
     overwrite = cfg["run"]["overwrite"] if args.overwrite is None else args.overwrite
-    log_file = setup_logging(cfg["paths"]["results_root"])
-    log = logging.getLogger("run_stage1")
+    results_root = cfg["paths"]["results_root"]
+    log_file = summary.setup_run_logging(results_root)
     device = totalseg_runner.resolve_device(args.device or cfg["totalseg"]["device"])
 
     # Versions go at the top of every run log so results can be traced to exact software.
     log.info("software versions: %s", json.dumps(totalseg_runner.software_versions()))
     log.info("raw_root (read-only): %s", cfg["paths"]["raw_root"])
     log.info("results_root: %s | %d case(s) | device=%s fast=%s overwrite=%s",
-             cfg["paths"]["results_root"], len(cases), device, fast, overwrite)
+             results_root, len(cases), device, fast, overwrite)
     if fast:
         log.warning("fast mode: 'total' masks are lower resolution; use only for testing")
 
     n_ok = n_fail = n_skip = 0
     for case in cases:
-        if stage1.is_done(cfg, case) and not overwrite:
+        if summary.is_done(cfg, case) and not overwrite:
             n_skip += 1
             log.info("[%s/%s] already done, skipping", case.dataset, case.case_id)
             continue
         try:
-            summary = stage1.process_case(cfg, case, device, fast=fast, overwrite=overwrite)
-            append_summary(cfg["paths"]["results_root"], summary)
+            summary.append_summary(results_root, process_case(cfg, case, device, fast=fast, overwrite=overwrite))
             n_ok += 1
         except Exception as e:  # keep the batch going; the failed case stays "not done" and is retried next run
             n_fail += 1
-            log.error("[%s/%s] FAILED: %s\n%s", case.dataset, case.case_id, root_cause(e), traceback.format_exc())
-            append_summary(cfg["paths"]["results_root"],
-                           {"dataset": case.dataset, "case_id": case.case_id, "status": "failed", "error": root_cause(e)})
+            log.error("[%s/%s] FAILED: %s\n%s", case.dataset, case.case_id, summary.root_cause(e), traceback.format_exc())
+            summary.append_summary(results_root, {"dataset": case.dataset, "case_id": case.case_id,
+                                                  "status": "failed", "error": summary.root_cause(e)})
 
     log.info("finished: %d done, %d skipped, %d failed. Log: %s", n_ok, n_skip, n_fail, log_file)
     sys.exit(1 if n_fail else 0)
