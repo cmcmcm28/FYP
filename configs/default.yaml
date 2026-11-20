@@ -13,6 +13,7 @@ datasets:
   parse2022:
     folder: "Parse 2022 Dataset"
     format: nifti
+    expected_orientation: "LPS"   # QC 1 (PROVISIONAL): all 5 PARSE cases checked on 2026-11-21 are LPS
   hipas:
     folder: "HiPaS Dataset"
     format: npz
@@ -23,6 +24,7 @@ datasets:
     # The .npz files carry no geometry. Spacing is taken from HiPaS metadata.xlsx
     # (Zenodo record 14879605); orientation is derived in src/io.py:hipas_affine.
     spacing_csv: "configs/hipas_spacing.csv"
+    expected_orientation: "PLS"   # QC 1 (PROVISIONAL): what src/prepare.py:hipas_affine encodes
 
 # The same CT scans appear in both datasets (found by voxel comparison during inspection).
 # Stage 1 processes both copies; evaluation stages must not count them as independent cases.
@@ -62,6 +64,21 @@ qc:
   right_left_ratio: [0.7, 1.8]     # right lung is normally ~10-20% larger than left
   min_component_ml: 1.0            # components smaller than this are counted as "small fragments"
   min_vessel_inside_lung: 0.80     # share of lung-vessel voxels expected inside the dilated lung mask
+  # --- PROVISIONAL (added with the QC 2 flag types; to be checked on more cases) ---
+  vessel_percent_of_lung: [1, 15]  # vessels_combined as % of lung volume; guess from typical CT values (PA000053 4.9%, HiPaS 107 2.6%)
+  airway_volume_ml: [10, 200]      # trachea + bronchi; guess (PA000005 31.6 mL)
+
+# QC 1: checks on the prepared CT and labels. ALL VALUES PROVISIONAL.
+# A QC 1 flag points to the dataset's preparation step; it never stops the run or changes data.
+qc_input:
+  spacing_inplane_mm: [0.4, 1.0]       # usual chest CT; all 250 HiPaS cases are 0.50-0.98 mm
+  spacing_slice_mm: [0.5, 3.0]         # usual chest CT; HiPaS 0.625-1.25 mm
+  spacing_source_tolerance_mm: 0.0001  # HiPaS: NIfTI spacing vs configs/hipas_spacing.csv
+  label_affine_tolerance: 0.001        # label vs CT affine (same tolerance as scripts/inspect_data.py)
+  padding_below_hu: -1500              # values <= this are padding (HiPaS: ~20% of voxels at -3000), not air
+  air_p1_max_hu: -900                  # 1st percentile of non-padding voxels must be air-like (air ~ -1000 HU)
+  label_min_mean_hu: -300              # mean HU inside a vessel label; blood ~ +40 (more with contrast), lung air ~ -850
+  coverage_min_margin_slices: 1        # lung must not touch the first/last head-foot slice
 
 run:
   overwrite: false    # false = skip finished cases (lets a crashed batch resume)

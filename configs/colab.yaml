@@ -13,6 +13,7 @@ datasets:
   parse2022:
     folder: "Parse 2022 Dataset"                         # TODO
     format: nifti
+    expected_orientation: "LPS"   # PROVISIONAL, see default.yaml
   hipas:
     folder: "HiPas"
     format: npz
@@ -21,6 +22,7 @@ datasets:
       artery_dir: "annotation/annotation/artery"
       vein_dir: "annotation/annotation/vein"
     spacing_csv: "configs/hipas_spacing.csv"
+    expected_orientation: "PLS"   # PROVISIONAL, see default.yaml
 
 duplicates:
   - {hipas: "001", parse2022: "PA000005", note: "voxel-identical; HiPaS drops 0 slices"}
@@ -50,6 +52,18 @@ qc:
   right_left_ratio: [0.7, 1.8]
   min_component_ml: 1.0
   min_vessel_inside_lung: 0.80
+  vessel_percent_of_lung: [1, 15]  # PROVISIONAL, see default.yaml
+  airway_volume_ml: [10, 200]      # PROVISIONAL
+
+qc_input:                          # QC 1, ALL PROVISIONAL; reasons in default.yaml
+  spacing_inplane_mm: [0.4, 1.0]
+  spacing_slice_mm: [0.5, 3.0]
+  spacing_source_tolerance_mm: 0.0001
+  label_affine_tolerance: 0.001
+  padding_below_hu: -1500
+  air_p1_max_hu: -900
+  label_min_mean_hu: -300
+  coverage_min_margin_slices: 1
 
 run:
   overwrite: false

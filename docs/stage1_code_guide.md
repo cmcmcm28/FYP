@@ -1,0 +1,233 @@
+# Stage 1 code guide
+
+This guide is for someone new to medical image analysis who needs to read, run or change the
+Stage 1 code. Each idea is given in plain words first, with the technical term after it.
+
+For the bigger picture (what Stage 1 is for, and the test results so far), see
+[`pipeline_overview.md`](pipeline_overview.md).
+
+---
+
+## 1. Key ideas first
+
+| Plain words | Technical term |
+|---|---|
+| A CT scan is a 3D block of small cubes. Each cube holds one brightness number. | **voxels**, **volume** |
+| The brightness scale of CT: air ≈ −1000, water = 0, blood ≈ +40 (more with contrast dye), bone up to ≈ +2000 | **Hounsfield units (HU)** |
+| How big one cube is, in mm (e.g. 0.65 × 0.65 × 1.0 mm) | **voxel spacing** |
+| Which way the block's axes point in the body: left/right, front/back, head/foot | **orientation**, written as 3 letters, e.g. `LPS` = axes point to Left, Posterior, Superior |
+| The rule that turns "cube number (i, j, k)" into "position in the body in mm". It holds both spacing and orientation. | **affine** (a 4 × 4 matrix in the file header) |
+| A 3D yes/no image, the same size as the CT: 1 = "this cube is lung", 0 = not | **mask**, **segmentation**, **label** |
+| A mask drawn by an expert, used as the right answer | **ground truth (GT)** |
+| Two images "on the same grid": same size, same spacing, same affine, so cube (i, j, k) is the same spot in both | **same voxel grid** |
+| The medical image file format that stores voxels **and** spacing and orientation | **NIfTI** (`.nii.gz`) |
+| The pre-trained AI model that draws the masks | **TotalSegmentator** (built on **nnU-Net**) |
+
+---
+
+## 2. The order the files are called in
+
+You run one script. It calls one file per step:
+
+```
+scripts/run_stage1.py
+  main()                      load config -> find cases -> for each case: process_case()
+  process_case()              the steps for ONE case, in order:
+
+    1  src/prepare.py          find the case, convert HiPaS .npz -> NIfTI, write ct_metadata.json
+    2  src/qc_input.py         QC 1: check the prepared CT and labels
+    3+4 src/totalseg_runner.py run TotalSegmentator: anatomy ("total") + lung vessels
+       src/masks.py            combine the model outputs into lung / airway / vessel masks
+    5  src/qc_output.py        QC 2: check the saved masks (technical vs quality flags)
+       src/qc_input.py         "QC 1 checks that need masks" (coverage, anatomical orientation)
+    6  src/summary.py          stage1_done.json, one row in stage1_summary.csv
+
+  shared helpers: src/io.py (read/write files), src/config.py (settings)
+  settings:       configs/default.yaml (laptop), configs/colab.yaml (Colab)
+```
+
+`process_case()` in [`scripts/run_stage1.py`](../scripts/run_stage1.py) is short on purpose:
+reading it top to bottom gives you the whole pipeline. Each file in `src/` starts with a header
+saying what it does, why it exists, and its inputs and outputs.
+
+---
+
+## 3. What each step does, and why
+
+### 1. Prepare: [`src/prepare.py`](../src/prepare.py)
+**What.** It finds the cases on disk; each dataset has its own folder layout. Every case leaves
+this step as one NIfTI CT in HU, plus its ground-truth labels on the same grid.
+- **PARSE2022** is already NIfTI and is used as it is.
+- **HiPaS** comes as `.npz` files: bare numbers with no spacing and no orientation. This step adds
+  them:
+  - **spacing** from `configs/hipas_spacing.csv`, which was copied from HiPaS `metadata.xlsx`;
+  - **orientation** from `hipas_affine`, worked out by comparing HiPaS 001 voxel by voxel with
+    PARSE PA000005 (they are the same scan).
+  
+  The NIfTI copy is written to `converted_root`.
+
+**Why.** Every later step needs a scan whose header says how big a voxel is and which way is left.
+A wrong value here silently spoils every volume and diameter measured later.
+
+**Never** writes inside the raw dataset folder (`raw_root`).
+
+### 2. QC 1: [`src/qc_input.py`](../src/qc_input.py)
+**What.** It checks the *input* before any AI runs:
+- **Voxel spacing.** Is it plausible? For HiPaS, does it match the spacing table?
+- **Orientation.** Is it the one expected for this dataset (`expected_orientation` in the config)?
+- **HU.** Are the values Hounsfield units? There must be negative values, and some voxels must look
+  like air.
+  - Padding is left out. Padding is filler outside the scanned area; HiPaS uses −3000 for about
+    20% of its voxels.
+- **Labels.** Each ground-truth label must:
+  - be on the CT grid;
+  - not be empty;
+  - lie on blood rather than air. A label that is shifted or flipped against the CT lands mostly on
+    lung air, so the mean HU inside it drops.
+
+Two more checks need the lung, heart and trachea masks, so they run after step 5. They are
+reported as **"QC 1 checks that need masks"**:
+- **Coverage.** The lung must not touch the top or bottom slice. If it does, the scan may have cut
+  the lung off.
+- **Anatomical orientation.** The heart must be on the patient's left, and the trachea above the
+  lungs. A left–right or head–foot flip in the affine reverses these.
+
+**Why.** A QC 1 flag points back to **preparation**: the dataset, the spacing table or
+`hipas_affine`. It does not point to the AI.
+
+### 3 + 4. TotalSegmentator: [`src/totalseg_runner.py`](../src/totalseg_runner.py)
+**What.** Runs three TotalSegmentator tasks and keeps their untouched output in `totalseg_raw/<task>/`:
+
+| Task | Gives |
+|---|---|
+| `total` (only the structures listed in `total_roi_subset`) | 5 lung lobes, trachea, heart, pulmonary vein, aorta, superior vena cava |
+| `lung_vessels_LEGACY` | lung vessels, arteries and veins **together**; trachea + bronchi |
+| `lung_vessels` (newer model) | arteries and veins **separately**; airways; airway walls |
+
+**Why.** These are the anatomy everything else is built on.
+
+Details:
+- `--fast` (a lower-resolution model) only affects `total`.
+- The vessel models always run at full resolution.
+- If the GPU runs out of memory, the task is retried on the CPU.
+- A `.done` file marks a finished task, so an interrupted run redoes it and doesn't reuse half an
+  output.
+
+**Known gap.** TotalSegmentator 2.18 has **no `pulmonary_artery`** class in `total`. So Stage 1
+gives the aorta but no main pulmonary artery mask for the planned PA/aorta diameter measurement.
+That is still an open question.
+
+### Derived masks: [`src/masks.py`](../src/masks.py)
+**What.** Builds:
+- left lung = 2 left lobes;
+- right lung = 3 right lobes;
+- whole lung = all 5 lobes;
+- `airway` = trachea (`total`) + bronchi (`lung_vessels_LEGACY`);
+- `vessels_combined` = the LEGACY vessel mask (arteries + veins together; **not** an artery mask).
+
+The newer model's artery/vein output goes into `candidate_av/`. It is one *candidate* method for the
+later artery/vein stage, not the truth.
+
+Every mask is saved with the CT's own affine and header, so it overlays the CT exactly in 3D Slicer.
+
+### 5. QC 2: [`src/qc_output.py`](../src/qc_output.py)
+**What.** Checks the saved masks:
+- **Task outputs.** Did every task write all its files?
+- **Per mask:** same grid as the CT; empty or not; only 0/1 values; volume (mL); number of separate
+  pieces (connected components).
+- **Per case:** lung volume, right/left lung ratio, each lung in one piece, vessels inside the lung,
+  vessel volume as % of lung volume, airway volume, and how much of the vessel mask overlaps the
+  airway (recorded only).
+
+Every flag gets a **type**, decided by its **cause**:
+
+| Type | When | What to do |
+|---|---|---|
+| **technical** | A task's output is missing; **all** masks of a task are empty; a mask is not on the CT grid or not 0/1; a crash (the case then has `status = failed`) | Rerun the case (`qc_needs_rerun = True`) |
+| **quality** | The task ran and its other masks are fine, but one structure is empty, implausible or poor (e.g. lung ratio, vessels outside the lung) | **Do not rerun.** Keep the mask and record the flag: it is a result for validation |
+
+The same rule applies to every structure, including pulmonary vein, lung arteries and lung veins.
+
+**QC never changes a mask and never stops the pipeline.** It only reads and reports.
+
+### 6. Summary: [`src/summary.py`](../src/summary.py)
+**What.** Writes `stage1_done.json` last; its presence means "this case is finished". Adds one row
+to `results/stage1_summary.csv`, and keeps the per-case log and the run log.
+
+**Why.** A batch of 30-minute cases must be able to resume after a crash. Finished cases are
+skipped, and failed cases are retried on the next run.
+
+---
+
+## 4. What each output file is
+
+```
+results/<dataset>/<case_id>/
+    ct_metadata.json     the CT's shape, spacing, origin, orientation, affine; source file; ground-truth paths
+    qc_input.json        QC 1: spacing, orientation, HU, labels; + "needs_masks": coverage, anatomical orientation
+    totalseg_raw/<task>/ untouched TotalSegmentator output, one file per structure (+ .done marker)
+    masks/               lung_whole, lung_left, lung_right, 5 lobes, trachea, airway, heart,
+                         pulmonary_vein, aorta, superior_vena_cava, vessels_combined (arteries+veins)
+    candidate_av/        totalseg_lung_arteries, totalseg_lung_veins, totalseg_lung_airways, totalseg_lung_airways_wall
+    qc.json              QC 2, everything (incl. technical_flags, quality_flags, needs_rerun, task_outputs)
+    qc.csv               QC 2, one row per mask (opens in Excel)
+    stage1.log           what happened for this case
+    stage1_done.json     written last: time, QC 1 + QC 2 results, mask list, software versions
+converted_root/hipas/<id>/
+    ct.nii.gz, gt_artery.nii.gz, gt_vein.nii.gz     NIfTI copies of the HiPaS .npz files
+results/stage1_summary.csv     one row per processed case (columns below)
+results/logs/stage1_<time>.log one log per run; software versions at the top
+```
+
+`stage1_summary.csv` columns:
+- **Original:** `time, dataset, case_id, status, seconds, device, fast, qc_passed, lung_whole_ml,
+  vessels_combined_ml, qc_flags, error`.
+- **Added with the QC update:** `qc1_passed, qc1_flags, qc_needs_rerun, qc_technical_flags,
+  qc_quality_flags`.
+- `qc_passed` / `qc_flags` keep their original meaning: all QC 2 flags, of either type.
+
+All new QC limits are in the config (`qc:` and `qc_input:`) and are marked **PROVISIONAL**.
+
+---
+
+## 5. How to run one case
+
+### On the laptop (CPU)
+From the `Pipeline` folder, with the virtual environment active (`.\.venv\Scripts\Activate.ps1`):
+
+```powershell
+# list cases and their index numbers
+python scripts/run_stage1.py --dataset all --list
+
+# one case, quick test (~25-31 min on the laptop CPU with --fast)
+python scripts/run_stage1.py --dataset parse2022 --case PA000053 --fast --device cpu
+
+# if the data is not where configs/default.yaml says, give the folder:
+python scripts/run_stage1.py --dataset hipas --case 107 --fast --raw-root "E:\FYP\Dataset"
+```
+
+> The folder names inside `E:\FYP\Dataset` differ from the ones in `configs/default.yaml`. For
+> example, HiPaS CTs are under `HiPas\CT Scan\Unenhanced Scan`. To run from there, copy
+> `default.yaml` and change the `folder` / `layout` entries, then pass `--config <your copy>`.
+
+`--fast` lowers the resolution of the `total` task only. Use it for testing; final results run without it.
+
+### On the university cluster (UM DICC, Slurm, GPU)
+Full resolution (no `--fast`), one case:
+
+```bash
+python scripts/run_stage1.py --dataset parse2022 --case PA000005 --device gpu \
+    --raw-root <scratch path to the datasets> --results-root <results path>
+```
+
+For many cases, use the job-array template [`scripts/slurm_stage1.sh`](../scripts/slurm_stage1.sh):
+1. Edit its `TODO` lines (partition, modules, paths).
+2. Run `python scripts/run_stage1.py --dataset all --list` to see how many cases there are.
+3. Submit: `sbatch --array=0-<N-1> scripts/slurm_stage1.sh`. Each array task runs one case via `--case-index`.
+
+### After a run
+- **First look:** `results/stage1_summary.csv`.
+  - `qc_needs_rerun = True`: rerun that case with `--overwrite`.
+  - Quality flags: open the masks in 3D Slicer to see what happened. Don't rerun.
+  - `qc1_passed = False`: check that dataset's preparation (spacing, orientation, labels).
+- **To view in 3D Slicer:** load the CT (`ct_metadata.json` → `ct_nifti`), then the masks from `masks/`.

@@ -115,9 +115,10 @@ scripts/run_stage1.py        ← you run this; main() loops over all scans,
         │                      process_case() does steps ②–⑥ for ONE scan
         │
         ├── src/prepare.py           ①② find / convert scans (file helpers in src/io.py)
+        ├── src/qc_input.py          QC 1: check the prepared scan and labels
         ├── src/totalseg_runner.py   ③ run the AI
         ├── src/masks.py             ④ combine masks
-        ├── src/qc_output.py         ⑤ check quality
+        ├── src/qc_output.py         ⑤ check quality (QC 2)
         └── src/summary.py           ⑥ save & mark done, summary table
 
 configs/default.yaml         ← settings, read by all of the above

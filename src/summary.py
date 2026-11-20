@@ -5,7 +5,7 @@ What: decides where a case's results go, whether it is already finished (so a cr
       row per case to results/stage1_summary.csv.
 Why:  long batch runs (30 min per case on a laptop) must be resumable and traceable:
       every result should say which software made it and whether QC raised flags.
-In:   the case, the QC result, the list of masks written, software versions.
+In:   the case, the QC 1 and QC 2 results, the list of masks written, software versions.
 Out:  results/<dataset>/<case>/stage1_done.json and stage1.log,
       results/stage1_summary.csv, results/logs/stage1_<time>.log.
 """
@@ -24,7 +24,10 @@ from . import totalseg_runner
 from .prepare import Case
 
 SUMMARY_COLUMNS = ["time", "dataset", "case_id", "status", "seconds", "device", "fast", "qc_passed",
-                   "lung_whole_ml", "vessels_combined_ml", "qc_flags", "error"]
+                   "lung_whole_ml", "vessels_combined_ml", "qc_flags", "error",
+                   # added with QC 1 / QC 2 flag types (appended so existing columns keep their position)
+                   "qc1_passed", "qc1_flags", "qc_needs_rerun", "qc_technical_flags", "qc_quality_flags"]
+LIST_COLUMNS = ["qc_flags", "qc1_flags", "qc_technical_flags", "qc_quality_flags"]  # joined with "; " in the CSV
 
 
 # ----------------------------------------------------------------------------
@@ -94,15 +97,20 @@ def _mask_volume(qc: dict, name: str) -> float | None:
 
 
 def write_case_summary(case: Case, case_dir: Path, device: str, fast: bool, seconds: float,
-                       qc: dict, written: dict) -> dict:
+                       qc1: dict, qc: dict, written: dict) -> dict:
     """Build the case summary and save it as stage1_done.json.
 
     Written last: if anything before this failed, the case is not marked done and is retried.
+    qc_passed / qc_flags keep their original meaning (all QC 2 flags); the QC 1 result and the
+    technical/quality split are extra fields.
     """
     summary = {
         "dataset": case.dataset, "case_id": case.case_id, "status": "done",
         "seconds": round(seconds, 1), "device": device, "fast": fast,
         "qc_passed": qc["passed"], "qc_flags": qc["flags"],
+        "qc1_passed": qc1["passed"], "qc1_flags": [f["message"] for f in qc1["flags"]],
+        "qc_needs_rerun": qc["needs_rerun"],
+        "qc_technical_flags": qc["technical_flags"], "qc_quality_flags": qc["quality_flags"],
         "lung_whole_ml": _mask_volume(qc, "lung_whole"),
         "vessels_combined_ml": _mask_volume(qc, "vessels_combined"),
         "masks": written, "versions": totalseg_runner.software_versions(),
@@ -114,10 +122,30 @@ def write_case_summary(case: Case, case_dir: Path, device: str, fast: bool, seco
 def append_summary(results_root: Path, row: dict) -> None:
     """One line per processed case across all runs, so batch progress is easy to review."""
     path = results_root / "stage1_summary.csv"
+    _upgrade_summary_header(path)
     new = not path.exists()
     with open(path, "a", newline="") as f:
         w = csv.DictWriter(f, fieldnames=SUMMARY_COLUMNS, extrasaction="ignore")
         if new:
             w.writeheader()
         w.writerow({"time": time.strftime("%Y-%m-%d %H:%M:%S"), **row,
-                    "qc_flags": "; ".join(row.get("qc_flags", []))})
+                    **{c: "; ".join(row.get(c, [])) for c in LIST_COLUMNS}})
+
+
+def _upgrade_summary_header(path: Path) -> None:
+    """A summary CSV written before new columns were added gets the new header; old rows keep
+    their values and get empty new columns. A CSV with an unexpected header is renamed, not lost."""
+    if not path.exists():
+        return
+    with open(path, newline="") as f:
+        reader = csv.DictReader(f)
+        header, rows = reader.fieldnames or [], list(reader)
+    if header == SUMMARY_COLUMNS:
+        return
+    if header != SUMMARY_COLUMNS[:len(header)]:
+        path.rename(path.with_name(f"stage1_summary_old_{time.strftime('%Y%m%d_%H%M%S')}.csv"))
+        return
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=SUMMARY_COLUMNS)
+        w.writeheader()
+        w.writerows(rows)

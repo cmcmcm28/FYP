@@ -114,6 +114,15 @@ def run_task(ct_path: Path, out_dir: Path, task: str, device: str, fast: bool = 
     return out_dir
 
 
+def expected_outputs(ts_cfg: dict) -> dict[str, list[str]]:
+    """{task: class files it should write}, for QC 2's "is any output missing?" check."""
+    available = set(task_classes("total"))
+    out = {"total": [c for c in ts_cfg["total_roi_subset"] if c in available]}
+    for task in ts_cfg["vessel_tasks"]:
+        out[task] = task_classes(task)
+    return out
+
+
 def run_all_tasks(ts_cfg: dict, ct_path: Path, raw_dir: Path, device: str, fast: bool) -> dict[str, Path]:
     """Run the "total" task (with roi_subset) and every configured vessel task.
 

@@ -3,10 +3,12 @@
 Read this file top to bottom: main() is the batch (config -> cases -> loop) and
 process_case() is the list of steps for one case. Each step lives in its own file in src/:
     1 prepare.py          find cases, convert HiPaS .npz to NIfTI, record CT metadata
-    2 (QC 1, planned)     checks on the prepared CT and labels
+    2 qc_input.py         QC 1: checks on the prepared CT and labels (flag points to preparation)
     3+4 totalseg_runner.py  TotalSegmentator: anatomy ("total") and lung vessels
       masks.py            combine model outputs into lung / airway / vessel masks
-    5 qc_output.py        QC 2: checks on the saved masks (flags only, never edits a mask)
+    5 qc_output.py        QC 2: checks on the saved masks; technical (rerun) vs quality flags.
+                          Then qc_input.py's "QC 1 checks that need masks" (coverage, orientation)
+                          QC flags never stop the run and never edit a mask.
     6 summary.py          done marker, logs, results/stage1_summary.csv
 
 Examples (run from the project root, with the venv active):
@@ -30,7 +32,7 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # project root, so `src` is a package
-from src import io, masks, prepare, qc_output, summary, totalseg_runner
+from src import io, masks, prepare, qc_input, qc_output, summary, totalseg_runner
 from src.config import apply_overrides, load_config
 
 log = logging.getLogger("run_stage1")
@@ -70,7 +72,8 @@ def process_case(cfg: dict, case: prepare.Case, device: str, fast: bool = False,
         meta = prepare.write_ct_metadata(case, nifti_case, ct, case_dir)
         log.info("  CT shape=%s spacing=%s orientation=%s", meta["shape"], meta["spacing_mm"], meta["orientation"])
 
-        # 2. QC 1 on the prepared input: not implemented yet
+        # 2. QC 1 on the prepared CT and labels (flags only, never stops the run)
+        qc1 = qc_input.run_qc_input(cfg, case, nifti_case, ct, case_dir)
 
         # 3+4. TotalSegmentator: anatomy ("total") and lung vessels
         raw_dirs = totalseg_runner.run_all_tasks(cfg["totalseg"], nifti_case.image, case_dir / "totalseg_raw",
@@ -79,14 +82,17 @@ def process_case(cfg: dict, case: prepare.Case, device: str, fast: bool = False,
         # Derived masks: lungs, airway, vessels
         written = masks.build_stage1_masks(ct, raw_dirs, case_dir)
 
-        # 5. QC 2 on the saved masks (flags only)
-        qc = qc_output.run_qc(case_dir, ct, cfg["qc"])
+        # 5. QC 2 on the saved masks (flags only), then the QC 1 checks that need masks
+        qc = qc_output.run_qc(case_dir, ct, cfg["qc"], totalseg_runner.expected_outputs(cfg["totalseg"]))
         qc_output.save_qc(qc, case_dir)
+        qc1 = qc_input.run_mask_checks(cfg, ct, case_dir, qc1)
 
         # 6. Summary + done marker (written last)
-        result = summary.write_case_summary(case, case_dir, device, fast, time.time() - t0, qc, written)
-        log.info("[%s/%s] done in %.0f s, QC %s", case.dataset, case.case_id, result["seconds"],
-                 "passed" if qc["passed"] else f"{len(qc['flags'])} flag(s)")
+        result = summary.write_case_summary(case, case_dir, device, fast, time.time() - t0, qc1, qc, written)
+        log.info("[%s/%s] done in %.0f s, QC 1 %s, QC 2 %s", case.dataset, case.case_id, result["seconds"],
+                 "passed" if qc1["passed"] else f"{len(qc1['flags'])} flag(s)",
+                 "passed" if qc["passed"] else f"{len(qc['technical_flags'])} technical (rerun) / "
+                                                f"{len(qc['quality_flags'])} quality flag(s)")
         return result
 
 
