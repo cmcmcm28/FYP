@@ -3,8 +3,13 @@
 This guide is for someone new to medical image analysis who needs to read, run or change the
 Stage 1 code. Each idea is given in plain words first, with the technical term after it.
 
-For the bigger picture (what Stage 1 is for, and the test results so far), see
-[`pipeline_overview.md`](pipeline_overview.md).
+**Stage 1 in one sentence.** You give it chest CT scans, and for each scan it produces a set of
+**masks**: 3D "stencils" marking where the lungs, airways, heart and blood vessels are. The later
+stages of the project (Frangi filter, artery/vein separation, evaluation) need these masks as inputs.
+
+```
+① Find + prepare the scan → ② QC 1 → ③④ AI segmentation → build extra masks → ⑤ QC 2 → ⑥ save + mark done
+```
 
 ---
 
@@ -49,6 +54,18 @@ scripts/run_stage1.py
 `process_case()` in [`scripts/run_stage1.py`](../scripts/run_stage1.py) is short on purpose:
 reading it top to bottom gives you the whole pipeline. Each file in `src/` starts with a header
 saying what it does, why it exists, and its inputs and outputs.
+
+To change behaviour, edit the settings file, not the code.
+
+**Supporting files** (not part of the main run):
+
+| File | Purpose |
+|---|---|
+| [`scripts/inspect_data.py`](../scripts/inspect_data.py) | "Look before you build": lists what is in the datasets (sizes, voxel spacing, label values). Produces no masks. |
+| [`src/viz.py`](../src/viz.py) | Draws masks overlaid on the CT, for the notebooks. |
+| [`notebooks/`](../notebooks/) | The same pipeline run on a single scan, with pictures, for exploring. |
+| [`scripts/slurm_stage1.sh`](../scripts/slurm_stage1.sh) | Template for running the batch on the university cluster. |
+| `src/frangi.py`, `src/av_separation.py`, `src/evaluation.py` | Empty placeholders for the later stages. |
 
 ---
 
@@ -238,3 +255,32 @@ For many cases, use the job-array template [`scripts/slurm_stage1.sh`](../script
   - Quality flags: open the masks in 3D Slicer to see what happened. Don't rerun.
   - `qc1_passed = False`: check that dataset's preparation (spacing, orientation, labels).
 - **To view in 3D Slicer:** load the CT (`ct_metadata.json` → `ct_nifti`), then the masks from `masks/`.
+
+---
+
+## 6. Important points found while building it
+
+1. **HiPaS 001 and 002 are the same scans as PARSE PA000005 and PA000016.** Their artery labels
+   were drawn separately, so they differ. The PARSE copies have been removed from the dataset; the
+   record is kept as a comment above `duplicates` in the config.
+2. **`vessels_combined` contains arteries and veins together.** Never treat it as an artery mask.
+   It also covers only vessels *inside* the lungs, not the large central vessels.
+3. **TotalSegmentator 2.18 has no `pulmonary_artery` class** in the `total` task (see step 3 + 4).
+4. **On the laptop, only one worker process is used** when saving masks (`nr_threads: 1`). With
+   more, the laptop ran out of memory.
+
+---
+
+## 7. Test results so far
+
+All on the laptop CPU with `--fast`, so the lobe and lung masks come from the low-resolution
+`total` model. Final results should be run without `--fast`.
+
+| Case | Time | Whole-lung volume | Right/left ratio | QC 2 |
+|---|---|---|---|---|
+| HiPaS 107 (unenhanced) | 32 min | 3.59 L | 1.31 | passed |
+| PARSE PA000053 | 23 min | 3.34 L | 2.51 | 1 quality flag: right/left ratio (left lung 951 mL) |
+| HiPaS 003 (earlier code version) | 26 min | 3.44 L | 1.35 | passed |
+
+PA000053 is a planned test case: the flag is kept as a quality result and the masks are not
+changed.
