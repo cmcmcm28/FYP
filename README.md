@@ -34,8 +34,9 @@ The raw data folder (`../Datasets`) is **read-only**: nothing writes inside it.
   volumes are converted to NIfTI in `data_converted/hipas/<id>/` with that geometry (origin set to 0).
 * **The datasets overlap.** HiPaS 001 and 002 are voxel-identical to PARSE PA000005 and PA000016
   (HiPaS 002 has one slice fewer). Their artery annotations differ (Dice 0.88 / 0.84).
-  Both copies are processed, but the pairs are listed under `duplicates` in the config, and
-  **evaluation must not count them as independent cases**.
+  The PARSE copies have been **removed from the dataset**, so only HiPaS 001 and 002 are processed
+  (record kept in a comment above `duplicates` in the config). If both copies are ever used again,
+  list the pairs under `duplicates`: **evaluation must not count them as independent cases**.
 
 ## Setup
 
@@ -50,7 +51,7 @@ pip install -r requirements.txt       # do NOT pip install nnunetv2 separately
 ```
 Model weights (a few hundred MB per task) are downloaded on first use into
 `%USERPROFILE%\.totalsegmentator`. The MX450 GPU (2 GB) is too small for TotalSegmentator, so the
-laptop uses the CPU. Measured on PA000005 (16 GB RAM, 8 threads, `--fast`): `total` ≈ 2 min,
+laptop uses the CPU. Measured on PA000005 (a PARSE case since removed as a duplicate; 16 GB RAM, 8 threads, `--fast`): `total` ≈ 2 min,
 `lung_vessels_LEGACY` ≈ 13 min, `lung_vessels` ≈ 16 min, so **≈ 31 min per case**. Without
 `--fast` the `total` task takes longer. Keep `nr_threads: 1` on the laptop: TotalSegmentator's
 default of 6 saving workers ran out of RAM.
@@ -79,7 +80,7 @@ sbatch --array=0-6 scripts/slurm_stage1.sh          # one array task per case
 python scripts/inspect_data.py
 
 # 2. One case, quick test (fast = 3 mm "total" model; the vessel models always run at full resolution)
-python scripts/run_stage1.py --dataset parse2022 --case PA000005 --fast
+python scripts/run_stage1.py --dataset parse2022 --case PA000053 --fast
 
 # 3. Full batch. Finished cases are skipped, so re-running resumes after a crash.
 python scripts/run_stage1.py --dataset all

@@ -24,9 +24,14 @@ datasets:
     spacing_csv: "configs/hipas_spacing.csv"
     expected_orientation: "PLS"   # PROVISIONAL, see default.yaml
 
-duplicates:
-  - {hipas: "001", parse2022: "PA000005", note: "voxel-identical; HiPaS drops 0 slices"}
-  - {hipas: "002", parse2022: "PA000016", note: "voxel-identical; HiPaS drops last slice"}
+# Duplicate scans between datasets (found by voxel comparison during inspection):
+#   HiPaS 001 = PARSE PA000005 (voxel-identical; HiPaS drops 0 slices)
+#   HiPaS 002 = PARSE PA000016 (voxel-identical; HiPaS drops last slice)
+# The PARSE copies have been removed from the dataset, so only the HiPaS copies are processed.
+# If both copies of a scan are ever used again, list the pairs here as
+#   - {hipas: "001", parse2022: "PA000005", note: "..."}
+# so that evaluation does not count them as independent cases.
+duplicates: []
 
 totalseg:
   device: auto

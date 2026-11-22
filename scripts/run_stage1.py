@@ -13,7 +13,7 @@ process_case() is the list of steps for one case. Each step lives in its own fil
 
 Examples (run from the project root, with the venv active):
     # one case, quick CPU test
-    python scripts/run_stage1.py --dataset parse2022 --case PA000005 --fast
+    python scripts/run_stage1.py --dataset parse2022 --case PA000053 --fast
     # whole dataset; finished cases are skipped, so re-running resumes a crashed batch
     python scripts/run_stage1.py --dataset all
     # SLURM job array: one case per array task
@@ -45,7 +45,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--results-root", help="override paths.results_root")
     ap.add_argument("--converted-root", help="override paths.converted_root")
     ap.add_argument("--dataset", default="all", help="parse2022 | hipas | all")
-    ap.add_argument("--case", help="process a single case id, e.g. PA000005 or 001")
+    ap.add_argument("--case", help="process a single case id, e.g. PA000053 or 107")
     ap.add_argument("--case-index", type=int, help="process the N-th case (0-based) of the selection; for SLURM arrays")
     ap.add_argument("--device", choices=["auto", "gpu", "cpu"], help="default from config (auto)")
     ap.add_argument("--fast", action="store_true", default=None, help="3 mm 'total' model (quick tests only)")

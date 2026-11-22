@@ -22,15 +22,18 @@ datasets:
       artery_dir: "Annotations/Artery"
       vein_dir: "Annotations/Vein"
     # The .npz files carry no geometry. Spacing is taken from HiPaS metadata.xlsx
-    # (Zenodo record 14879605); orientation is derived in src/io.py:hipas_affine.
+    # (Zenodo record 14879605); orientation is derived in src/prepare.py:hipas_affine.
     spacing_csv: "configs/hipas_spacing.csv"
     expected_orientation: "PLS"   # QC 1 (PROVISIONAL): what src/prepare.py:hipas_affine encodes
 
-# The same CT scans appear in both datasets (found by voxel comparison during inspection).
-# Stage 1 processes both copies; evaluation stages must not count them as independent cases.
-duplicates:
-  - {hipas: "001", parse2022: "PA000005", note: "voxel-identical; HiPaS drops 0 slices"}
-  - {hipas: "002", parse2022: "PA000016", note: "voxel-identical; HiPaS drops last slice"}
+# Duplicate scans between datasets (found by voxel comparison during inspection):
+#   HiPaS 001 = PARSE PA000005 (voxel-identical; HiPaS drops 0 slices)
+#   HiPaS 002 = PARSE PA000016 (voxel-identical; HiPaS drops last slice)
+# The PARSE copies have been removed from the dataset, so only the HiPaS copies are processed.
+# If both copies of a scan are ever used again, list the pairs here as
+#   - {hipas: "001", parse2022: "PA000005", note: "..."}
+# so that evaluation does not count them as independent cases.
+duplicates: []
 
 totalseg:
   device: auto        # auto | gpu | cpu  (auto = gpu if a CUDA PyTorch build sees a GPU)
@@ -66,7 +69,7 @@ qc:
   min_vessel_inside_lung: 0.80     # share of lung-vessel voxels expected inside the dilated lung mask
   # --- PROVISIONAL (added with the QC 2 flag types; to be checked on more cases) ---
   vessel_percent_of_lung: [1, 15]  # vessels_combined as % of lung volume; guess from typical CT values (PA000053 4.9%, HiPaS 107 2.6%)
-  airway_volume_ml: [10, 200]      # trachea + bronchi; guess (PA000005 31.6 mL)
+  airway_volume_ml: [10, 200]      # trachea + bronchi; guess (PA000053 31.6 mL, HiPaS 107 34.1 mL)
 
 # QC 1: checks on the prepared CT and labels. ALL VALUES PROVISIONAL.
 # A QC 1 flag points to the dataset's preparation step; it never stops the run or changes data.

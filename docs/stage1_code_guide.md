@@ -62,7 +62,7 @@ this step as one NIfTI CT in HU, plus its ground-truth labels on the same grid.
   them:
   - **spacing** from `configs/hipas_spacing.csv`, which was copied from HiPaS `metadata.xlsx`;
   - **orientation** from `hipas_affine`, worked out by comparing HiPaS 001 voxel by voxel with
-    PARSE PA000005 (they are the same scan).
+    PARSE PA000005 (they are the same scan; the PARSE copy has since been removed from the dataset).
   
   The NIfTI copy is written to `converted_root`.
 
@@ -223,7 +223,7 @@ python scripts/run_stage1.py --dataset hipas --case 107 --fast --raw-root "E:\FY
 Full resolution (no `--fast`), one case:
 
 ```bash
-python scripts/run_stage1.py --dataset parse2022 --case PA000005 --device gpu \
+python scripts/run_stage1.py --dataset parse2022 --case PA000053 --device gpu \
     --raw-root <scratch path to the datasets> --results-root <results path>
 ```
 
