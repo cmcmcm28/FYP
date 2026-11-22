@@ -82,8 +82,13 @@ A wrong value here silently spoils every volume and diameter measured later.
 - **Labels.** Each ground-truth label must:
   - be on the CT grid;
   - not be empty;
-  - lie on blood rather than air. A label that is shifted or flipped against the CT lands mostly on
-    lung air, so the mean HU inside it drops.
+  - contain only 0 and 1.
+
+  These only confirm that preparation wrote the labels correctly. **Whether a label lines up with
+  the anatomy (label alignment) is not checked in the pipeline.** It was checked for both datasets
+  before the pipeline was built, and a "mean HU inside the label" test was tried and rejected
+  because it flags many correct labels and misses a real flip. See
+  [`HANDOFF_label_alignment.md`](HANDOFF_label_alignment.md).
 
 Two more checks need the lung, heart and trachea masks, so they run after step 5. They are
 reported as **"QC 1 checks that need masks"**:
@@ -136,8 +141,10 @@ Every mask is saved with the CT's own affine and header, so it overlays the CT e
 - **Per mask:** same grid as the CT; empty or not; only 0/1 values; volume (mL); number of separate
   pieces (connected components).
 - **Per case:** lung volume, right/left lung ratio, each lung in one piece, vessels inside the lung,
-  vessel volume as % of lung volume, airway volume, and how much of the vessel mask overlaps the
-  airway (recorded only).
+  vessel volume as % of lung volume, and airway volume.
+
+There is no vessel–airway overlap check: the vessel mask and the bronchi both come from one
+`lung_vessels_LEGACY` output, which gives each voxel only one class, so they can never overlap.
 
 Every flag gets a **type**, decided by its **cause**:
 

@@ -2,12 +2,13 @@
 
 What: checks that the prepared CT is in Hounsfield units (HU), has a plausible voxel
       spacing that matches its source, has the expected orientation, and that every
-      ground-truth label sits on the same grid as the CT and lines up with it.
+      ground-truth label sits on the same grid as the CT. (Label ALIGNMENT is not checked
+      here: it was checked before the pipeline; see docs/HANDOFF_label_alignment.md.)
       Two "QC 1 checks that need masks" run later, once TotalSegmentator has produced
       the lung/heart/trachea masks: anatomical coverage (lungs not cut off at the top or
       bottom) and an anatomical orientation check (heart on the patient's left,
       trachea above the lungs).
-Why:  a wrong spacing, a flipped axis or a shifted label silently spoils every later
+Why:  a wrong spacing, a flipped axis or a label on the wrong grid silently spoils every later
       measurement. A QC 1 flag points back to that dataset's PREPARATION step
       (prepare.py, the spacing table, hipas_affine), not to the segmentation.
       Flags never stop the pipeline and never change any image or mask.
@@ -103,13 +104,13 @@ def check_hu(cfg: dict, ct_arr: np.ndarray, flags: list[dict]) -> dict:
     return rec
 
 
-def check_labels(cfg: dict, case: Case, ct: nib.Nifti1Image, ct_arr: np.ndarray, flags: list[dict]) -> dict:
-    """Each ground-truth label: on the CT grid, non-empty, binary, and lying on blood, not air.
+def check_labels(cfg: dict, case: Case, ct: nib.Nifti1Image, flags: list[dict]) -> dict:
+    """Each ground-truth label: readable, on the CT grid, non-empty, binary.
 
-    Alignment check: blood is about +40 HU (+200 HU or more with contrast) and aerated lung
-    about -850 HU. A label that is shifted or flipped against the CT lands mostly on lung
-    air, so its mean HU drops. The limit is low because thin vessels are blurred with the
-    air around them (partial-volume effect).
+    These confirm that preparation wrote the labels correctly. They do NOT judge whether a
+    label lines up with the anatomy: label alignment was checked for both datasets before
+    the pipeline was built, and a mean-HU-inside-label test was rejected
+    (docs/HANDOFF_label_alignment.md).
     """
     qcfg = cfg["qc_input"]
     tol = qcfg["label_affine_tolerance"]
@@ -137,10 +138,6 @@ def check_labels(cfg: dict, case: Case, ct: nib.Nifti1Image, ct_arr: np.ndarray,
             continue
         if not set(rec["values"]) <= {0, 1}:
             _flag(flags, "label_values", f"label {name}: non-binary values {rec['values']}")
-        rec["mean_hu_inside"] = round(float(ct_arr[mask].mean()), 1)
-        if rec["mean_hu_inside"] < qcfg["label_min_mean_hu"]:
-            _flag(flags, "label_alignment", f"label {name}: mean CT value inside it is {rec['mean_hu_inside']:.0f} HU "
-                                            f"(< {qcfg['label_min_mean_hu']}): label may be shifted/flipped vs the CT")
     return out
 
 
@@ -153,7 +150,7 @@ def run_qc_input(cfg: dict, case: Case, nifti_case: Case, ct: nib.Nifti1Image, c
             "spacing": check_spacing(cfg, case, ct, flags),
             "orientation": check_orientation(cfg, case, ct, flags),
             "hu": check_hu(cfg, ct_arr, flags),
-            "labels": check_labels(cfg, nifti_case, ct, ct_arr, flags),
+            "labels": check_labels(cfg, nifti_case, ct, flags),
         },
         "flags": flags,
     }

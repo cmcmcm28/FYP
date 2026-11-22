@@ -62,7 +62,6 @@ qc_input:                          # QC 1, ALL PROVISIONAL; reasons in default.y
   label_affine_tolerance: 0.001
   padding_below_hu: -1500
   air_p1_max_hu: -900
-  label_min_mean_hu: -300
   coverage_min_margin_slices: 1
 
 run:

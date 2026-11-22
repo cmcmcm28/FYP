@@ -3,7 +3,7 @@
 What: did every TotalSegmentator task write all its outputs? For every mask: same grid as
       the CT, empty or not, binary, volume, number of connected pieces; then case-level
       plausibility: lung volume, right/left ratio, lungs in one piece, vessels inside the
-      lung, vessel share of lung volume, airway volume, vessel-airway overlap (recorded only).
+      lung, vessel share of lung volume, airway volume.
       Every flag is one of two types, decided by its cause:
         technical -> the run went wrong (output missing, a whole task empty, wrong grid): RERUN;
         quality   -> technically valid but poor/implausible mask: record it, pass it on, never rerun.
@@ -186,10 +186,8 @@ def run_qc(case_dir: Path, ct: nib.Nifti1Image, qc_cfg: dict, expected_outputs: 
         lo, hi = qc_cfg["airway_volume_ml"]
         if not lo <= airway["volume_ml"] <= hi:
             add(QUALITY, f"airway volume {airway['volume_ml']:.0f} mL outside {lo}-{hi} mL")
-    # Vessels should not overlap airway air. Recorded only (no flag yet): a measure of vessel-mask quality.
-    if v and "airway" in arrays and arrays["vessels_combined"].any():
-        v["fraction_in_airway"] = round(float((arrays["vessels_combined"] & arrays["airway"]).sum()
-                                              / arrays["vessels_combined"].sum()), 4)
+    # No vessel-airway overlap check: vessels_combined and the bronchi in "airway" come from one
+    # lung_vessels_LEGACY label map (one class per voxel), so their overlap is always zero.
 
     for t, r in tasks.items():
         if not r["folder_exists"]:
@@ -213,7 +211,7 @@ def save_qc(qc: dict, case_dir: Path) -> None:
     (case_dir / "qc.json").write_text(json.dumps(qc, indent=2))
     cols = ["folder", "mask", "voxels", "volume_ml", "empty", "shape_match", "spacing_match", "affine_match",
             "values", "n_components", "n_components_ge_min", "largest_component_share",
-            "fraction_inside_lung", "percent_of_lung_volume", "fraction_in_airway"]
+            "fraction_inside_lung", "percent_of_lung_volume"]
     with open(case_dir / "qc.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
         w.writeheader()

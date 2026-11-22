@@ -77,7 +77,6 @@ qc_input:
   label_affine_tolerance: 0.001        # label vs CT affine (same tolerance as scripts/inspect_data.py)
   padding_below_hu: -1500              # values <= this are padding (HiPaS: ~20% of voxels at -3000), not air
   air_p1_max_hu: -900                  # 1st percentile of non-padding voxels must be air-like (air ~ -1000 HU)
-  label_min_mean_hu: -300              # mean HU inside a vessel label; blood ~ +40 (more with contrast), lung air ~ -850
   coverage_min_margin_slices: 1        # lung must not touch the first/last head-foot slice
 
 run:

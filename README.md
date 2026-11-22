@@ -105,8 +105,9 @@ The failed case is not marked done, so the next run retries it.
 A plain-language walk-through of the code is in [`docs/stage1_code_guide.md`](docs/stage1_code_guide.md).
 
 1. **Prepare.** PARSE is used directly. HiPaS `.npz` is converted to NIfTI with spacing from the table.
-   **QC 1** (`qc_input.json`) then checks spacing (vs. source), orientation, HU range and label
-   alignment; a QC 1 flag points back to preparation.
+   **QC 1** (`qc_input.json`) then checks spacing (vs. source), orientation, HU range, and that
+   each label is on the CT grid; a QC 1 flag points back to preparation. Label *alignment* is not
+   checked here: it was checked before the pipeline (`docs/HANDOFF_label_alignment.md`).
 2. **TotalSegmentator `total`** with `roi_subset` = 5 lobes, trachea, heart, pulmonary_vein, aorta,
    superior_vena_cava. Names are checked against the installed version. (2.18.0 has **no
    `pulmonary_artery`** class in `total`.)
@@ -123,8 +124,7 @@ A plain-language walk-through of the code is in [`docs/stage1_code_guide.md`](do
    * connected components for the lung and vessel masks;
    * flags for: lung volume outside 1.5–9 L, right/left ratio outside 0.7–1.8, more than one sizeable
      component per lung, and less than 80% of vessel voxels inside the (dilated) lung;
-   * added (provisional limits): missing task outputs, vessel % of lung volume, airway volume,
-     vessel–airway overlap (recorded only);
+   * added (provisional limits): missing task outputs, vessel % of lung volume, airway volume;
    * every flag is **technical** (rerun: output missing, a whole task empty, wrong grid) or
      **quality** (keep and record: the task ran but one structure is poor). QC never changes a mask.
 8. **QC 1 checks that need masks** (in `qc_input.json`): lung coverage (not cut off at top/bottom)
