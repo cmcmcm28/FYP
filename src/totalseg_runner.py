@@ -2,7 +2,7 @@
 
 What: runs the "total" task (lobes, trachea, heart, aorta, pulmonary vein, SVC) and the
       lung-vessel tasks (lung_vessels_LEGACY, lung_vessels) and keeps their raw output.
-Why:  TotalSegmentator is the pre-trained AI model that produces the anatomy this project
+Why:  TotalSegmentator is the pre-trained segmentation model that produces the anatomy this project
       starts from. This thin wrapper around its Python API
         * validates class names against the INSTALLED version (they change between releases),
         * picks the device (GPU if usable, otherwise CPU), falling back to CPU on GPU out-of-memory,

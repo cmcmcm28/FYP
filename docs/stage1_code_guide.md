@@ -8,7 +8,7 @@ Stage 1 code. Each idea is given in plain words first, with the technical term a
 stages of the project (Frangi filter, artery/vein separation, evaluation) need these masks as inputs.
 
 ```
-① Find + prepare the scan → ② QC 1 → ③④ AI segmentation → build extra masks → ⑤ QC 2 → ⑥ save + mark done
+① Find + prepare the scan → ② QC 1 → ③④ segmentation models (TotalSegmentator) → build extra masks → ⑤ QC 2 → ⑥ save + mark done
 ```
 
 ---
@@ -26,7 +26,7 @@ stages of the project (Frangi filter, artery/vein separation, evaluation) need t
 | A mask drawn by an expert, used as the right answer | **ground truth (GT)** |
 | Two images "on the same grid": same size, same spacing, same affine, so cube (i, j, k) is the same spot in both | **same voxel grid** |
 | The medical image file format that stores voxels **and** spacing and orientation | **NIfTI** (`.nii.gz`) |
-| The pre-trained AI model that draws the masks | **TotalSegmentator** (built on **nnU-Net**) |
+| The pre-trained segmentation model that draws the masks | **TotalSegmentator** (built on **nnU-Net**) |
 
 ---
 
@@ -89,7 +89,7 @@ A wrong value here silently spoils every volume and diameter measured later.
 **Never** writes inside the raw dataset folder (`raw_root`).
 
 ### 2. QC 1: [`src/qc1_input.py`](../src/qc1_input.py)
-**What.** It checks the *input* before any AI runs:
+**What.** It checks the *input* before the segmentation models run:
 - **Voxel spacing.** Is it plausible? For HiPaS, does it match the spacing table?
 - **Orientation.** Is it the one expected for this dataset (`expected_orientation` in the config)?
 - **HU.** Are the values Hounsfield units? There must be negative values, and some voxels must look
@@ -115,7 +115,7 @@ reported as **"QC 1 checks that need masks"**:
   lungs. A left–right or head–foot flip in the affine reverses these.
 
 **Why.** A QC 1 flag points back to **preparation**: the dataset, the spacing table or
-`hipas_affine`. It does not point to the AI.
+`hipas_affine`. It does not point to the segmentation models.
 
 ### 3 + 4. TotalSegmentator: [`src/totalseg_runner.py`](../src/totalseg_runner.py)
 **What.** Runs three TotalSegmentator tasks and keeps their untouched output in `totalseg_raw/<task>/`:
