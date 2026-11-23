@@ -4,23 +4,31 @@
 
 paths:
   # Raw data is READ-ONLY: the pipeline never writes inside raw_root.
-  raw_root: "../Datasets"
+  # On the cluster or another machine, give the dataset location with --raw-root instead.
+  raw_root: "E:/FYP/Dataset"
   # NIfTI copies of non-NIfTI datasets (HiPaS .npz) are written here instead.
   converted_root: "data_converted"
   results_root: "results"
 
 datasets:
   parse2022:
-    folder: "Parse 2022 Dataset"
+    folder: "Parse2022 Dataset/train/train"   # labelled cases only; "evaluation (without label)" is not used
     format: nifti
     expected_orientation: "LPS"   # QC 1 (PROVISIONAL): all 5 PARSE cases checked on 2026-11-21 are LPS
   hipas:
-    folder: "HiPaS Dataset"
+    folder: "HiPas"
     format: npz
     layout:               # sub-folder names differ between the local and Zenodo/Drive copies
-      ct_dir: "Ct Scans"
-      artery_dir: "Annotations/Artery"
-      vein_dir: "Annotations/Vein"
+      # CTs are sorted into folders by contrast. Only ONE folder is read per run; to run another,
+      # change ct_dir to one of these and run again:
+      #   "CT Scan/Unenhanced Scan"                                              (101 cases)
+      #   "CT Scan/Enhanced Scan (Consistent with CTPA)"                         (23 cases)
+      #   "CT Scan/Enhanced Scan (Consistent with CTPA)/CTPA (Exact PARSE match)" (102 cases)
+      #   "CT Scan/Enhanced Scan (Consistent with CTPA)/Phase unclear"           (7 cases)
+      # Do not use "CT Scan/Misalligned" (case 199, head-feet flip; see docs/HANDOFF_label_alignment.md).
+      ct_dir: "CT Scan/Unenhanced Scan"
+      artery_dir: "annotation/artery"
+      vein_dir: "annotation/vein"
     # The .npz files carry no geometry. Spacing is taken from HiPaS metadata.xlsx
     # (Zenodo record 14879605); orientation is derived in src/prepare.py:hipas_affine.
     spacing_csv: "configs/hipas_spacing.csv"

@@ -18,7 +18,8 @@ Pipeline/                     (= "fyp/")
 └── requirements.txt, requirements-lock.txt
 ```
 
-The raw data folder (`../Datasets`) is **read-only**: nothing writes inside it.
+The raw data folder (`E:/FYP/Dataset`, set as `raw_root` in `configs/default.yaml`) is **read-only**:
+nothing writes inside it.
 
 ## Data notes (from the inspection step)
 
@@ -150,7 +151,7 @@ results/stage1_summary.csv        one row per processed case
 ## Viewing in 3D Slicer
 
 1. **File → Add Data** and choose the CT:
-   * PARSE: the original `Datasets/.../image/<case>.nii.gz`;
+   * PARSE: the original `E:/FYP/Dataset/Parse2022 Dataset/train/train/<case>/image/<case>.nii.gz`;
    * HiPaS: `data_converted/hipas/<id>/ct.nii.gz`.
 
    The path is also in `ct_metadata.json` → `ct_nifti`.

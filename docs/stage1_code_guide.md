@@ -225,14 +225,18 @@ python scripts/run_stage1.py --dataset all --list
 
 # one case, quick test (~25-31 min on the laptop CPU with --fast)
 python scripts/run_stage1.py --dataset parse2022 --case PA000053 --fast --device cpu
+python scripts/run_stage1.py --dataset hipas --case 107 --fast --device cpu
 
-# if the data is not where configs/default.yaml says, give the folder:
-python scripts/run_stage1.py --dataset hipas --case 107 --fast --raw-root "E:\FYP\Dataset"
+# a whole dataset (leave out --case), or everything
+python scripts/run_stage1.py --dataset hipas
+python scripts/run_stage1.py --dataset all
 ```
 
-> The folder names inside `E:\FYP\Dataset` differ from the ones in `configs/default.yaml`. For
-> example, HiPaS CTs are under `HiPas\CT Scan\Unenhanced Scan`. To run from there, copy
-> `default.yaml` and change the `folder` / `layout` entries, then pass `--config <your copy>`.
+`configs/default.yaml` points to the dataset in `E:\FYP\Dataset`:
+- PARSE: `Parse2022 Dataset\train\train` (the labelled cases).
+- HiPaS: one CT folder per run, set by `ct_dir`. The default is `CT Scan\Unenhanced Scan`. To run
+  an enhanced folder, change `ct_dir` to one of the folders listed in the comment above it.
+- If the data is somewhere else, give the folder with `--raw-root <path>`.
 
 `--fast` lowers the resolution of the `total` task only. Use it for testing; final results run without it.
 
