@@ -11,8 +11,8 @@ Why:  to catch broken or implausible segmentations before later stages use them.
       Checks only READ masks and raise flags; they never change a mask. Checks run on
       the files as saved on disk (not in-memory arrays), so they test exactly what will
       be opened in Slicer or by later stages.
-In:   results/<dataset>/<case>/masks/ and candidate_av/; the CT; the "qc" config block.
-Out:  qc.json (everything) and qc.csv (one row per mask) in the case folder.
+In:   results/<dataset>/<case>/masks/ and candidate_av/; the CT; the "qc2" config block.
+Out:  qc2.json (everything) and qc2.csv (one row per mask) in the case folder.
 """
 from __future__ import annotations
 
@@ -112,7 +112,7 @@ def check_mask(path: Path, ct: nib.Nifti1Image, min_component_ml: float) -> tupl
     return rec, arr
 
 
-def run_qc(case_dir: Path, ct: nib.Nifti1Image, qc_cfg: dict, expected_outputs: dict[str, list[str]]) -> dict:
+def run_qc2(case_dir: Path, ct: nib.Nifti1Image, qc2_cfg: dict, expected_outputs: dict[str, list[str]]) -> dict:
     """QC every mask in masks/ and candidate_av/, then add case-level plausibility flags.
 
     expected_outputs = {task: [class names]} that TotalSegmentator should have written
@@ -121,7 +121,7 @@ def run_qc(case_dir: Path, ct: nib.Nifti1Image, qc_cfg: dict, expected_outputs: 
     rows, arrays = [], {}
     for folder in ("masks", "candidate_av"):
         for path in sorted((case_dir / folder).glob("*.nii.gz")):
-            rec, arr = check_mask(path, ct, qc_cfg["min_component_ml"])
+            rec, arr = check_mask(path, ct, qc2_cfg["min_component_ml"])
             rows.append(rec)
             arrays[rec["mask"]] = arr
     by_name = {r["mask"]: r for r in rows}
@@ -146,20 +146,20 @@ def run_qc(case_dir: Path, ct: nib.Nifti1Image, qc_cfg: dict, expected_outputs: 
 
     lung = by_name.get("lung_whole")
     if lung:
-        lo, hi = qc_cfg["lung_volume_ml"]
+        lo, hi = qc2_cfg["lung_volume_ml"]
         if not lo <= lung["volume_ml"] <= hi:
             add(QUALITY, f"lung_whole volume {lung['volume_ml']:.0f} mL outside {lo}-{hi} mL")
     left, right = by_name.get("lung_left"), by_name.get("lung_right")
     ratio = None
     if left and right and left["volume_ml"] > 0:
         ratio = right["volume_ml"] / left["volume_ml"]
-        lo, hi = qc_cfg["right_left_ratio"]
+        lo, hi = qc2_cfg["right_left_ratio"]
         if not lo <= ratio <= hi:
             add(QUALITY, f"right/left lung volume ratio {ratio:.2f} outside {lo}-{hi}")
     for side in ("lung_left", "lung_right"):
         r = by_name.get(side)
         if r and r.get("n_components_ge_min", 1) > 1:
-            add(QUALITY, f"{side}: {r['n_components_ge_min']} components >= {qc_cfg['min_component_ml']} mL (expected 1)")
+            add(QUALITY, f"{side}: {r['n_components_ge_min']} components >= {qc2_cfg['min_component_ml']} mL (expected 1)")
 
     # Vessels should lie inside the lungs. The lung mask is dilated by a few voxels because
     # hilar vessels sit right at the lung boundary.
@@ -172,18 +172,18 @@ def run_qc(case_dir: Path, ct: nib.Nifti1Image, qc_cfg: dict, expected_outputs: 
                 vessel_inside[v] = round(frac, 4)
                 by_name[v]["fraction_inside_lung"] = round(frac, 4)
                 by_name[v]["percent_of_lung_volume"] = round(100 * by_name[v]["volume_ml"] / max(lung["volume_ml"], 1e-6), 2)
-                if v in FLAG_OUTSIDE_LUNG and frac < qc_cfg["min_vessel_inside_lung"]:
+                if v in FLAG_OUTSIDE_LUNG and frac < qc2_cfg["min_vessel_inside_lung"]:
                     add(QUALITY, f"{v}: only {frac:.0%} of voxels inside the lung mask")
 
-    # --- added checks (thresholds under qc: in the config are PROVISIONAL) ---
+    # --- added checks (thresholds under qc2: in the config are PROVISIONAL) ---
     v = by_name.get("vessels_combined")
     if v and "percent_of_lung_volume" in v:
-        lo, hi = qc_cfg["vessel_percent_of_lung"]
+        lo, hi = qc2_cfg["vessel_percent_of_lung"]
         if not lo <= v["percent_of_lung_volume"] <= hi:
             add(QUALITY, f"vessels_combined is {v['percent_of_lung_volume']:.1f}% of lung volume, outside {lo}-{hi}%")
     airway = by_name.get("airway")
     if airway and not airway["empty"]:
-        lo, hi = qc_cfg["airway_volume_ml"]
+        lo, hi = qc2_cfg["airway_volume_ml"]
         if not lo <= airway["volume_ml"] <= hi:
             add(QUALITY, f"airway volume {airway['volume_ml']:.0f} mL outside {lo}-{hi} mL")
     # No vessel-airway overlap check: vessels_combined and the bronchi in "airway" come from one
@@ -203,16 +203,16 @@ def run_qc(case_dir: Path, ct: nib.Nifti1Image, qc_cfg: dict, expected_outputs: 
             "needs_rerun": bool(typed[TECHNICAL]), "task_outputs": tasks}
 
 
-def save_qc(qc: dict, case_dir: Path) -> None:
-    """Write qc.json (everything) and qc.csv (one row per mask, for spreadsheets); log the flags."""
+def save_qc2(qc2: dict, case_dir: Path) -> None:
+    """Write qc2.json (everything) and qc2.csv (one row per mask, for spreadsheets); log the flags."""
     for kind in (TECHNICAL, QUALITY):
-        for f in qc[f"{kind}_flags"]:
+        for f in qc2[f"{kind}_flags"]:
             log.warning("  QC flag (%s%s): %s", kind, ", rerun" if kind == TECHNICAL else "", f)
-    (case_dir / "qc.json").write_text(json.dumps(qc, indent=2))
+    (case_dir / "qc2.json").write_text(json.dumps(qc2, indent=2))
     cols = ["folder", "mask", "voxels", "volume_ml", "empty", "shape_match", "spacing_match", "affine_match",
             "values", "n_components", "n_components_ge_min", "largest_component_share",
             "fraction_inside_lung", "percent_of_lung_volume"]
-    with open(case_dir / "qc.csv", "w", newline="") as f:
+    with open(case_dir / "qc2.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
         w.writeheader()
-        w.writerows(qc["masks"])
+        w.writerows(qc2["masks"])

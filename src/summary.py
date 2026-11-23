@@ -23,11 +23,14 @@ from pathlib import Path
 from . import totalseg_runner
 from .prepare import Case
 
-SUMMARY_COLUMNS = ["time", "dataset", "case_id", "status", "seconds", "device", "fast", "qc_passed",
-                   "lung_whole_ml", "vessels_combined_ml", "qc_flags", "error",
+SUMMARY_COLUMNS = ["time", "dataset", "case_id", "status", "seconds", "device", "fast", "qc2_passed",
+                   "lung_whole_ml", "vessels_combined_ml", "qc2_flags", "error",
                    # added with QC 1 / QC 2 flag types (appended so existing columns keep their position)
-                   "qc1_passed", "qc1_flags", "qc_needs_rerun", "qc_technical_flags", "qc_quality_flags"]
-LIST_COLUMNS = ["qc_flags", "qc1_flags", "qc_technical_flags", "qc_quality_flags"]  # joined with "; " in the CSV
+                   "qc1_passed", "qc1_flags", "qc2_needs_rerun", "qc2_technical_flags", "qc2_quality_flags"]
+LIST_COLUMNS = ["qc2_flags", "qc1_flags", "qc2_technical_flags", "qc2_quality_flags"]  # joined with "; " in the CSV
+# Older summary CSVs used "qc_" for the QC 2 columns; they are renamed when the header is upgraded.
+OLD_COLUMN_NAMES = {"qc_passed": "qc2_passed", "qc_flags": "qc2_flags", "qc_needs_rerun": "qc2_needs_rerun",
+                    "qc_technical_flags": "qc2_technical_flags", "qc_quality_flags": "qc2_quality_flags"}
 
 
 # ----------------------------------------------------------------------------
@@ -92,27 +95,27 @@ def root_cause(e: BaseException) -> str:
 # ----------------------------------------------------------------------------
 # Summary
 # ----------------------------------------------------------------------------
-def _mask_volume(qc: dict, name: str) -> float | None:
-    return next((m["volume_ml"] for m in qc["masks"] if m["mask"] == name), None)
+def _mask_volume(qc2: dict, name: str) -> float | None:
+    return next((m["volume_ml"] for m in qc2["masks"] if m["mask"] == name), None)
 
 
 def write_case_summary(case: Case, case_dir: Path, device: str, fast: bool, seconds: float,
-                       qc1: dict, qc: dict, written: dict) -> dict:
+                       qc1: dict, qc2: dict, written: dict) -> dict:
     """Build the case summary and save it as stage1_done.json.
 
     Written last: if anything before this failed, the case is not marked done and is retried.
-    qc_passed / qc_flags keep their original meaning (all QC 2 flags); the QC 1 result and the
+    qc2_passed / qc2_flags cover all QC 2 flags (either type); the QC 1 result and the
     technical/quality split are extra fields.
     """
     summary = {
         "dataset": case.dataset, "case_id": case.case_id, "status": "done",
         "seconds": round(seconds, 1), "device": device, "fast": fast,
-        "qc_passed": qc["passed"], "qc_flags": qc["flags"],
+        "qc2_passed": qc2["passed"], "qc2_flags": qc2["flags"],
         "qc1_passed": qc1["passed"], "qc1_flags": [f["message"] for f in qc1["flags"]],
-        "qc_needs_rerun": qc["needs_rerun"],
-        "qc_technical_flags": qc["technical_flags"], "qc_quality_flags": qc["quality_flags"],
-        "lung_whole_ml": _mask_volume(qc, "lung_whole"),
-        "vessels_combined_ml": _mask_volume(qc, "vessels_combined"),
+        "qc2_needs_rerun": qc2["needs_rerun"],
+        "qc2_technical_flags": qc2["technical_flags"], "qc2_quality_flags": qc2["quality_flags"],
+        "lung_whole_ml": _mask_volume(qc2, "lung_whole"),
+        "vessels_combined_ml": _mask_volume(qc2, "vessels_combined"),
         "masks": written, "versions": totalseg_runner.software_versions(),
     }
     (case_dir / "stage1_done.json").write_text(json.dumps(summary, indent=2))
@@ -133,8 +136,9 @@ def append_summary(results_root: Path, row: dict) -> None:
 
 
 def _upgrade_summary_header(path: Path) -> None:
-    """A summary CSV written before new columns were added gets the new header; old rows keep
-    their values and get empty new columns. A CSV with an unexpected header is renamed, not lost."""
+    """A summary CSV written before new columns were added (or before the QC 2 columns were renamed
+    from "qc_" to "qc2_") gets the new header; old rows keep their values and get empty new columns.
+    A CSV with an unexpected header is renamed, not lost."""
     if not path.exists():
         return
     with open(path, newline="") as f:
@@ -142,7 +146,9 @@ def _upgrade_summary_header(path: Path) -> None:
         header, rows = reader.fieldnames or [], list(reader)
     if header == SUMMARY_COLUMNS:
         return
-    if header != SUMMARY_COLUMNS[:len(header)]:
+    renamed = [OLD_COLUMN_NAMES.get(c, c) for c in header]
+    rows = [{OLD_COLUMN_NAMES.get(k, k): v for k, v in r.items()} for r in rows]
+    if renamed != SUMMARY_COLUMNS[:len(renamed)]:
         path.rename(path.with_name(f"stage1_summary_old_{time.strftime('%Y%m%d_%H%M%S')}.csv"))
         return
     with open(path, "w", newline="") as f:

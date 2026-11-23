@@ -12,12 +12,12 @@ Why:  a wrong spacing, a flipped axis or a label on the wrong grid silently spoi
       measurement. A QC 1 flag points back to that dataset's PREPARATION step
       (prepare.py, the spacing table, hipas_affine), not to the segmentation.
       Flags never stop the pipeline and never change any image or mask.
-In:   the prepared NIfTI CT and labels; the "qc_input" config block; for the
+In:   the prepared NIfTI CT and labels; the "qc1" config block; for the
       mask-based checks, masks/lung_whole, heart, trachea.
-Out:  results/<dataset>/<case>/qc_input.json; QC 1 fields in stage1_done.json and
+Out:  results/<dataset>/<case>/qc1.json; QC 1 fields in stage1_done.json and
       stage1_summary.csv.
 
-All thresholds live in configs/*.yaml under "qc_input" and are PROVISIONAL.
+All thresholds live in configs/*.yaml under "qc1" and are PROVISIONAL.
 """
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def _flag(flags: list[dict], check: str, message: str) -> None:
 # Checks that need only the prepared CT and labels (run before TotalSegmentator)
 # ----------------------------------------------------------------------------
 def check_spacing(cfg: dict, case: Case, ct: nib.Nifti1Image, flags: list[dict]) -> dict:
-    qcfg = cfg["qc_input"]
+    qcfg = cfg["qc1"]
     spacing = [float(s) for s in ct.header.get_zooms()[:3]]
     rec: dict = {"spacing_mm": [round(s, 6) for s in spacing]}
     lo, hi = qcfg["spacing_inplane_mm"]
@@ -82,7 +82,7 @@ def check_hu(cfg: dict, ct_arr: np.ndarray, flags: list[dict]) -> dict:
     field of view; HiPaS uses -3000) and left out of the air check. Statistics use every
     2nd voxel along each axis, which is plenty for percentiles and 8x less memory.
     """
-    qcfg = cfg["qc_input"]
+    qcfg = cfg["qc1"]
     sub = ct_arr[::2, ::2, ::2]
     pad = sub <= qcfg["padding_below_hu"]
     body = sub[~pad]
@@ -112,7 +112,7 @@ def check_labels(cfg: dict, case: Case, ct: nib.Nifti1Image, flags: list[dict]) 
     the pipeline was built, and a mean-HU-inside-label test was rejected
     (docs/HANDOFF_label_alignment.md).
     """
-    qcfg = cfg["qc_input"]
+    qcfg = cfg["qc1"]
     tol = qcfg["label_affine_tolerance"]
     out = {}
     for name, path in case.labels.items():
@@ -141,8 +141,8 @@ def check_labels(cfg: dict, case: Case, ct: nib.Nifti1Image, flags: list[dict]) 
     return out
 
 
-def run_qc_input(cfg: dict, case: Case, nifti_case: Case, ct: nib.Nifti1Image, case_dir: Path) -> dict:
-    """QC 1 on the prepared CT and labels. Saves qc_input.json and returns the result."""
+def run_qc1(cfg: dict, case: Case, nifti_case: Case, ct: nib.Nifti1Image, case_dir: Path) -> dict:
+    """QC 1 on the prepared CT and labels. Saves qc1.json and returns the result."""
     flags: list[dict] = []
     ct_arr = np.asanyarray(ct.dataobj)
     result = {
@@ -154,7 +154,7 @@ def run_qc_input(cfg: dict, case: Case, nifti_case: Case, ct: nib.Nifti1Image, c
         },
         "flags": flags,
     }
-    save_qc_input(result, case_dir)
+    save_qc1(result, case_dir)
     _log_flags(flags)
     return result
 
@@ -196,7 +196,7 @@ def check_coverage(cfg: dict, ct: nib.Nifti1Image, lung: np.ndarray | None, flag
         "margin_slices": [margin_lo, margin_hi],
         "lung_extent_mm": round((present[-1] - present[0] + 1) * spacing, 1),
     }
-    min_margin = cfg["qc_input"]["coverage_min_margin_slices"]
+    min_margin = cfg["qc1"]["coverage_min_margin_slices"]
     if min(margin_lo, margin_hi) < min_margin:
         _flag(flags, "coverage", f"lung reaches the edge of the scan along the head-foot axis "
                                  f"(margins {margin_lo}/{margin_hi} slices): lung may be cut off")
@@ -229,7 +229,7 @@ def check_anatomical_orientation(ct: nib.Nifti1Image, lung: np.ndarray | None, h
 
 
 def run_mask_checks(cfg: dict, ct: nib.Nifti1Image, case_dir: Path, qc1: dict) -> dict:
-    """Add the "QC 1 checks that need masks" to the QC 1 result and re-save qc_input.json."""
+    """Add the "QC 1 checks that need masks" to the QC 1 result and re-save qc1.json."""
     lung = _load_mask(case_dir, "lung_whole")
     n_before = len(qc1["flags"])
     qc1["needs_masks"] = {
@@ -238,15 +238,15 @@ def run_mask_checks(cfg: dict, ct: nib.Nifti1Image, case_dir: Path, qc1: dict) -
         "anatomical_orientation": check_anatomical_orientation(
             ct, lung, _load_mask(case_dir, "heart"), _load_mask(case_dir, "trachea"), qc1["flags"]),
     }
-    save_qc_input(qc1, case_dir)
+    save_qc1(qc1, case_dir)
     _log_flags(qc1["flags"][n_before:])
     return qc1
 
 
-def save_qc_input(qc1: dict, case_dir: Path) -> None:
-    """Write qc_input.json (passed = no QC 1 flags so far)."""
+def save_qc1(qc1: dict, case_dir: Path) -> None:
+    """Write qc1.json (passed = no QC 1 flags so far)."""
     qc1["passed"] = not qc1["flags"]
-    (case_dir / "qc_input.json").write_text(json.dumps(qc1, indent=2))
+    (case_dir / "qc1.json").write_text(json.dumps(qc1, indent=2))
 
 
 def _log_flags(flags: list[dict]) -> None:

@@ -7,8 +7,8 @@ later stages (Frangi baseline, artery/vein separation, evaluation).
 
 ```
 Pipeline/                     (= "fyp/")
-├── src/          one file per Stage 1 step: prepare.py, qc_input.py, totalseg_runner.py, masks.py,
-│                 qc_output.py, summary.py; shared helpers: io.py, config.py, viz.py
+├── src/          one file per Stage 1 step: prepare.py, qc1_input.py, totalseg_runner.py, masks.py,
+│                 qc2_masks.py, summary.py; shared helpers: io.py, config.py, viz.py
 │                 frangi.py, av_separation.py, evaluation.py  <- placeholders for later stages
 ├── scripts/      inspect_data.py, run_stage1.py, slurm_stage1.sh
 ├── notebooks/    01_inspect_data.ipynb, 02_stage1_single_case.ipynb
@@ -107,7 +107,7 @@ The failed case is not marked done, so the next run retries it.
 A plain-language walk-through of the code is in [`docs/stage1_code_guide.md`](docs/stage1_code_guide.md).
 
 1. **Prepare.** PARSE is used directly. HiPaS `.npz` is converted to NIfTI with spacing from the table.
-   **QC 1** (`qc_input.json`) then checks spacing (vs. source), orientation, HU range, and that
+   **QC 1** (`src/qc1_input.py` → `qc1.json`) then checks spacing (vs. source), orientation, HU range, and that
    each label is on the CT grid; a QC 1 flag points back to preparation. Label *alignment* is not
    checked here: it was checked before the pipeline (`docs/HANDOFF_label_alignment.md`).
 2. **TotalSegmentator `total`** with `roi_subset` = 5 lobes, trachea, heart, pulmonary_vein, aorta,
@@ -121,7 +121,7 @@ A plain-language walk-through of the code is in [`docs/stage1_code_guide.md`](do
 5. **Derived masks:** whole lung = union of 5 lobes; left = 2 left lobes; right = 3 right lobes;
    airway = trachea ∪ trachea/bronchia.
 6. **Saving.** Every mask is saved with the **CT's own affine and header**.
-7. **QC** (`qc.json`, `qc.csv`), run on the saved files:
+7. **QC 2** (`src/qc2_masks.py` → `qc2.json`, `qc2.csv`), run on the saved mask files:
    * per-mask checks: geometry matches the CT, values are binary, voxel count, volume (mL), empty;
    * connected components for the lung and vessel masks;
    * flags for: lung volume outside 1.5–9 L, right/left ratio outside 0.7–1.8, more than one sizeable
@@ -129,7 +129,7 @@ A plain-language walk-through of the code is in [`docs/stage1_code_guide.md`](do
    * added (provisional limits): missing task outputs, vessel % of lung volume, airway volume;
    * every flag is **technical** (rerun: output missing, a whole task empty, wrong grid) or
      **quality** (keep and record: the task ran but one structure is poor). QC never changes a mask.
-8. **QC 1 checks that need masks** (in `qc_input.json`): lung coverage (not cut off at top/bottom)
+8. **QC 1 checks that need masks** (in `qc1.json`): lung coverage (not cut off at top/bottom)
    and anatomical orientation (heart on the left, trachea above the lungs).
 
 ### Outputs
@@ -140,8 +140,8 @@ results/<dataset>/<case_id>/
                          vessels_combined (arteries+veins), heart, pulmonary_vein, aorta, superior_vena_cava
     candidate_av/        totalseg_lung_arteries, totalseg_lung_veins, totalseg_lung_airways, totalseg_lung_airways_wall
     totalseg_raw/<task>/ untouched TotalSegmentator output
-    qc_input.json        QC 1 (prepared CT and labels; coverage and orientation)
-    qc.json, qc.csv      QC 2 (masks), technical vs quality flags
+    qc1.json             QC 1 (prepared CT and labels; coverage and orientation)
+    qc2.json, qc2.csv    QC 2 (masks), technical vs quality flags
     stage1.log           log for this case
     stage1_done.json     written last: timings, QC summary, software versions
 results/logs/stage1_<time>.log    run log (TotalSegmentator, nnU-Net, PyTorch, CUDA versions at the top)

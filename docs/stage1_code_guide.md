@@ -40,11 +40,11 @@ scripts/run_stage1.py
   process_case()              the steps for ONE case, in order:
 
     1  src/prepare.py          find the case, convert HiPaS .npz -> NIfTI, write ct_metadata.json
-    2  src/qc_input.py         QC 1: check the prepared CT and labels
+    2  src/qc1_input.py        QC 1: check the prepared CT and labels
     3+4 src/totalseg_runner.py run TotalSegmentator: anatomy ("total") + lung vessels
        src/masks.py            combine the model outputs into lung / airway / vessel masks
-    5  src/qc_output.py        QC 2: check the saved masks (technical vs quality flags)
-       src/qc_input.py         "QC 1 checks that need masks" (coverage, anatomical orientation)
+    5  src/qc2_masks.py        QC 2: check the saved masks (technical vs quality flags)
+       src/qc1_input.py        "QC 1 checks that need masks" (coverage, anatomical orientation)
     6  src/summary.py          stage1_done.json, one row in stage1_summary.csv
 
   shared helpers: src/io.py (read/write files), src/config.py (settings)
@@ -88,7 +88,7 @@ A wrong value here silently spoils every volume and diameter measured later.
 
 **Never** writes inside the raw dataset folder (`raw_root`).
 
-### 2. QC 1: [`src/qc_input.py`](../src/qc_input.py)
+### 2. QC 1: [`src/qc1_input.py`](../src/qc1_input.py)
 **What.** It checks the *input* before any AI runs:
 - **Voxel spacing.** Is it plausible? For HiPaS, does it match the spacing table?
 - **Orientation.** Is it the one expected for this dataset (`expected_orientation` in the config)?
@@ -152,7 +152,7 @@ later artery/vein stage, not the truth.
 
 Every mask is saved with the CT's own affine and header, so it overlays the CT exactly in 3D Slicer.
 
-### 5. QC 2: [`src/qc_output.py`](../src/qc_output.py)
+### 5. QC 2: [`src/qc2_masks.py`](../src/qc2_masks.py)
 **What.** Checks the saved masks:
 - **Task outputs.** Did every task write all its files?
 - **Per mask:** same grid as the CT; empty or not; only 0/1 values; volume (mL); number of separate
@@ -167,7 +167,7 @@ Every flag gets a **type**, decided by its **cause**:
 
 | Type | When | What to do |
 |---|---|---|
-| **technical** | A task's output is missing; **all** masks of a task are empty; a mask is not on the CT grid or not 0/1; a crash (the case then has `status = failed`) | Rerun the case (`qc_needs_rerun = True`) |
+| **technical** | A task's output is missing; **all** masks of a task are empty; a mask is not on the CT grid or not 0/1; a crash (the case then has `status = failed`) | Rerun the case (`qc2_needs_rerun = True`) |
 | **quality** | The task ran and its other masks are fine, but one structure is empty, implausible or poor (e.g. lung ratio, vessels outside the lung) | **Do not rerun.** Keep the mask and record the flag: it is a result for validation |
 
 The same rule applies to every structure, including pulmonary vein, lung arteries and lung veins.
@@ -188,13 +188,13 @@ skipped, and failed cases are retried on the next run.
 ```
 results/<dataset>/<case_id>/
     ct_metadata.json     the CT's shape, spacing, origin, orientation, affine; source file; ground-truth paths
-    qc_input.json        QC 1: spacing, orientation, HU, labels; + "needs_masks": coverage, anatomical orientation
+    qc1.json             QC 1: spacing, orientation, HU, labels; + "needs_masks": coverage, anatomical orientation
     totalseg_raw/<task>/ untouched TotalSegmentator output, one file per structure (+ .done marker)
     masks/               lung_whole, lung_left, lung_right, 5 lobes, trachea, airway, heart,
                          pulmonary_vein, aorta, superior_vena_cava, vessels_combined (arteries+veins)
     candidate_av/        totalseg_lung_arteries, totalseg_lung_veins, totalseg_lung_airways, totalseg_lung_airways_wall
-    qc.json              QC 2, everything (incl. technical_flags, quality_flags, needs_rerun, task_outputs)
-    qc.csv               QC 2, one row per mask (opens in Excel)
+    qc2.json             QC 2, everything (incl. technical_flags, quality_flags, needs_rerun, task_outputs)
+    qc2.csv              QC 2, one row per mask (opens in Excel)
     stage1.log           what happened for this case
     stage1_done.json     written last: time, QC 1 + QC 2 results, mask list, software versions
 converted_root/hipas/<id>/
@@ -204,13 +204,16 @@ results/logs/stage1_<time>.log one log per run; software versions at the top
 ```
 
 `stage1_summary.csv` columns:
-- **Original:** `time, dataset, case_id, status, seconds, device, fast, qc_passed, lung_whole_ml,
-  vessels_combined_ml, qc_flags, error`.
-- **Added with the QC update:** `qc1_passed, qc1_flags, qc_needs_rerun, qc_technical_flags,
-  qc_quality_flags`.
-- `qc_passed` / `qc_flags` keep their original meaning: all QC 2 flags, of either type.
+- `time, dataset, case_id, status, seconds, device, fast, qc2_passed, lung_whole_ml,
+  vessels_combined_ml, qc2_flags, error`
+- `qc1_passed, qc1_flags, qc2_needs_rerun, qc2_technical_flags, qc2_quality_flags`
 
-All new QC limits are in the config (`qc:` and `qc_input:`) and are marked **PROVISIONAL**.
+Every QC column starts with `qc1_` (input checks) or `qc2_` (mask checks). `qc2_passed` /
+`qc2_flags` cover all QC 2 flags, of either type. Older summary CSVs, whose QC 2 columns started
+with `qc_`, are renamed to the new header automatically the next time a case is added.
+
+The QC limits are in the config under `qc1:` and `qc2:`. All limits added with QC 1 / QC 2 are
+marked **PROVISIONAL**.
 
 ---
 
@@ -255,7 +258,7 @@ For many cases, use the job-array template [`scripts/slurm_stage1.sh`](../script
 
 ### After a run
 - **First look:** `results/stage1_summary.csv`.
-  - `qc_needs_rerun = True`: rerun that case with `--overwrite`.
+  - `qc2_needs_rerun = True`: rerun that case with `--overwrite`.
   - Quality flags: open the masks in 3D Slicer to see what happened. Don't rerun.
   - `qc1_passed = False`: check that dataset's preparation (spacing, orientation, labels).
 - **To view in 3D Slicer:** load the CT (`ct_metadata.json` → `ct_nifti`), then the masks from `masks/`.

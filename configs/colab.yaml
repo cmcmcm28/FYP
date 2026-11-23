@@ -52,7 +52,7 @@ totalseg:
     - lung_vessels_LEGACY
     - lung_vessels
 
-qc:
+qc2:
   lung_volume_ml: [1500, 9000]
   right_left_ratio: [0.7, 1.8]
   min_component_ml: 1.0
@@ -60,7 +60,7 @@ qc:
   vessel_percent_of_lung: [1, 15]  # PROVISIONAL, see default.yaml
   airway_volume_ml: [10, 200]      # PROVISIONAL
 
-qc_input:                          # QC 1, ALL PROVISIONAL; reasons in default.yaml
+qc1:                          # QC 1, ALL PROVISIONAL; reasons in default.yaml
   spacing_inplane_mm: [0.4, 1.0]
   spacing_slice_mm: [0.5, 3.0]
   spacing_source_tolerance_mm: 0.0001

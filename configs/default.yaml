@@ -69,7 +69,7 @@ totalseg:
     - lung_vessels_LEGACY
     - lung_vessels
 
-qc:
+qc2:
   # Plausibility ranges used only to raise flags; they do not change any mask.
   lung_volume_ml: [1500, 9000]     # whole-lung volume on adult chest CT
   right_left_ratio: [0.7, 1.8]     # right lung is normally ~10-20% larger than left
@@ -81,7 +81,7 @@ qc:
 
 # QC 1: checks on the prepared CT and labels. ALL VALUES PROVISIONAL.
 # A QC 1 flag points to the dataset's preparation step; it never stops the run or changes data.
-qc_input:
+qc1:
   spacing_inplane_mm: [0.4, 1.0]       # usual chest CT; all 250 HiPaS cases are 0.50-0.98 mm
   spacing_slice_mm: [0.5, 3.0]         # usual chest CT; HiPaS 0.625-1.25 mm
   spacing_source_tolerance_mm: 0.0001  # HiPaS: NIfTI spacing vs configs/hipas_spacing.csv
