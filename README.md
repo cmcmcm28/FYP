@@ -74,6 +74,8 @@ bash scripts/download_weights.sh                      # once, on the login node:
 python scripts/run_stage1.py --dataset hipas --list   # shows case indices
 sbatch --export=ALL,CASE=107 scripts/slurm_stage1.sh  # one case
 sbatch --array=0-100 scripts/slurm_stage1.sh          # or one array task per case
+# a case in another HiPaS CT folder (e.g. 003): give the folder with CT_DIR
+sbatch --export=ALL,CASE=003,CT_DIR="CT Scan/Enhanced Scan (Consistent with CTPA)/CTPA (Exact PARSE match)" scripts/slurm_stage1.sh
 ```
 The SLURM script uses `--dataset hipas` by default. Once every dataset is on the cluster, use
 `DATASET=all` (`sbatch --export=ALL,DATASET=all ...`). SLURM writes job logs to `logs/`, which must
@@ -98,6 +100,7 @@ python scripts/run_stage1.py --dataset hipas --overwrite      # redo even if fin
 | `--config` | YAML config (default `configs/default.yaml`) |
 | `--raw-root`, `--results-root`, `--converted-root` | override paths |
 | `--dataset` | `parse2022`, `hipas` or `all` |
+| `--ct-dir` | HiPaS CT folder to read this run (overrides `ct_dir` in the config) |
 | `--case ID` / `--case-index N` | single case by id / by position (for SLURM arrays) |
 | `--device` | `auto` (default), `gpu`, `cpu`. On GPU out-of-memory, a task is retried on CPU |
 | `--fast` | low-resolution `total` model, for testing only |

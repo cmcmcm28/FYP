@@ -45,6 +45,8 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--results-root", help="override paths.results_root")
     ap.add_argument("--converted-root", help="override paths.converted_root")
     ap.add_argument("--dataset", default="all", help="parse2022 | hipas | all")
+    ap.add_argument("--ct-dir", help="override datasets.hipas.layout.ct_dir (the one HiPaS CT folder read this run), "
+                                     "e.g. 'CT Scan/Enhanced Scan (Consistent with CTPA)/CTPA (Exact PARSE match)'")
     ap.add_argument("--case", help="process a single case id, e.g. PA000053 or 107")
     ap.add_argument("--case-index", type=int, help="process the N-th case (0-based) of the selection; for SLURM arrays")
     ap.add_argument("--device", choices=["auto", "gpu", "cpu"], help="default from config (auto)")
@@ -99,6 +101,8 @@ def process_case(cfg: dict, case: prepare.Case, device: str, fast: bool = False,
 def main() -> None:
     args = parse_args()
     cfg = apply_overrides(load_config(args.config), args.raw_root, args.results_root, args.converted_root)
+    if args.ct_dir:  # HiPaS CTs are split into folders by contrast; only one is read per run
+        cfg["datasets"]["hipas"]["layout"]["ct_dir"] = args.ct_dir
     cases = prepare.select_cases(cfg, args.dataset, args.case, args.case_index)
     if args.list:
         for i, c in enumerate(cases):

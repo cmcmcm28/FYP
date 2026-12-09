@@ -30,6 +30,10 @@ cd "$SLURM_SUBMIT_DIR"               # submit from the project root
 # every dataset is on the cluster: "all" stops with an error if a dataset folder is missing.
 DATASET="${DATASET:-hipas}"
 CASE="${CASE:-}"                     # case id, e.g. 107; empty = use the array index
+# HiPaS CT folder for this job; empty = ct_dir from the config ("CT Scan/Unenhanced Scan").
+# Cases in another folder, e.g. 003:
+#   sbatch --export=ALL,CASE=003,CT_DIR="CT Scan/Enhanced Scan (Consistent with CTPA)/CTPA (Exact PARSE match)" scripts/slurm_stage1.sh
+CT_DIR="${CT_DIR:-}"
 
 # TODO: load your cluster's Python/CUDA modules, or activate a conda env instead.
 # module load python/3.10 cuda/12.1
@@ -43,6 +47,9 @@ if [[ -n "$CASE" ]]; then
     SELECT=(--case "$CASE")
 else
     SELECT=(--case-index "${SLURM_ARRAY_TASK_ID:?submit with --array, or set CASE=<id>}")
+fi
+if [[ -n "$CT_DIR" ]]; then
+    SELECT+=(--ct-dir "$CT_DIR")
 fi
 
 python scripts/run_stage1.py \
