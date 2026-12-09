@@ -67,12 +67,17 @@ from google.colab import drive; drive.mount('/content/drive')
 Edit the `TODO` paths in `configs/colab.yaml`, then run the scripts with `--config configs/colab.yaml`.
 
 ### University cluster (SLURM)
-Create the same venv with a CUDA PyTorch build. Edit the `TODO` lines in `scripts/slurm_stage1.sh`
-(partition, modules, paths), then:
+Create the same venv (Python 3.10) with a CUDA PyTorch build. Edit the `TODO` lines in
+`scripts/slurm_stage1.sh` (partition, modules, paths), then from the project root:
 ```bash
-python scripts/run_stage1.py --dataset all --list   # shows case indices
-sbatch --array=0-6 scripts/slurm_stage1.sh          # one array task per case
+bash scripts/download_weights.sh                      # once, on the login node: compute nodes may have no internet
+python scripts/run_stage1.py --dataset hipas --list   # shows case indices
+sbatch --export=ALL,CASE=107 scripts/slurm_stage1.sh  # one case
+sbatch --array=0-100 scripts/slurm_stage1.sh          # or one array task per case
 ```
+The SLURM script uses `--dataset hipas` by default. Once every dataset is on the cluster, use
+`DATASET=all` (`sbatch --export=ALL,DATASET=all ...`). SLURM writes job logs to `logs/`, which must
+exist before submitting (it comes with the repo).
 
 ## Running
 
