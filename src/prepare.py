@@ -8,8 +8,9 @@ Why:  every later step (TotalSegmentator, masks, QC) expects one NIfTI CT per ca
       left/front/up. Datasets arrive in different layouts and formats; this step is the
       only place that knows about those differences.
 In:   the raw dataset folders under paths.raw_root (READ-ONLY, never written to),
-      configs/hipas_spacing.csv for HiPaS voxel spacing.
+      configs/hipas_spacing.csv for HiPaS voxel spacing, configs/airrc_cases.csv for AirRC case numbers.
 Out:  Case records; NIfTI copies of HiPaS CT/labels in converted_root/hipas/<case>/;
+      AirRC artery/vein labels split into converted_root/airrc/<case>/;
       results/<dataset>/<case>/ct_metadata.json.
 """
 from __future__ import annotations
@@ -23,6 +24,7 @@ import nibabel as nib
 import numpy as np
 
 from . import io
+from .config import PROJECT_ROOT
 
 
 @dataclass
@@ -68,7 +70,36 @@ def find_hipas(root: Path, ct_dir: str = "Ct Scans", artery_dir: str = "Annotati
     return cases
 
 
-DISCOVERERS = {"parse2022": find_parse2022, "hipas": find_hipas}
+def load_airrc_table(csv_path: Path) -> list[tuple[str, str]]:
+    """Read configs/airrc_cases.csv into [(case_id, series_uid)], in case-number order."""
+    rows = []
+    for line in Path(csv_path).read_text().splitlines():
+        if not line or line.startswith("#") or line.startswith("case_id"):
+            continue
+        case_id, uid = line.split(",")[:2]
+        rows.append((case_id.strip(), uid.strip()))
+    return rows
+
+
+def find_airrc(root: Path, cases_csv: Path) -> list[Case]:
+    """AirRC layout: <series_uid>/CT scan/<series_uid> (Resampled).nii.gz and <series_uid>/Label/<series_uid>.nii.gz.
+
+    Case ids are the short numbers from cases_csv (001-254), not the long folder names.
+    The CT used is the "(Resampled)" copy made by airrc_check.py: the original .mhd CT
+    resampled onto the label's 1 mm grid, so the label is used without any resampling.
+    Cases whose folder is missing (e.g. only some uploaded to the cluster) are skipped.
+    The label holds several structures in one file; prepare_case splits it.
+    """
+    cases = []
+    for case_id, uid in load_airrc_table(cases_csv):
+        img = root / uid / "CT scan" / f"{uid} (Resampled).nii.gz"
+        lab = root / uid / "Label" / f"{uid}.nii.gz"
+        if img.exists():
+            cases.append(Case("airrc", case_id, img, {"multilabel": lab} if lab.exists() else {}, "nifti"))
+    return cases
+
+
+DISCOVERERS = {"parse2022": find_parse2022, "hipas": find_hipas, "airrc": find_airrc}
 
 
 def find_cases(dataset: str, dcfg: dict, raw_root: Path) -> list[Case]:
@@ -76,6 +107,8 @@ def find_cases(dataset: str, dcfg: dict, raw_root: Path) -> list[Case]:
     root = raw_root / dcfg["folder"]
     if dataset == "hipas":
         return find_hipas(root, **dcfg.get("layout", {}))
+    if dataset == "airrc":
+        return find_airrc(root, PROJECT_ROOT / dcfg["cases_csv"])
     return DISCOVERERS[dataset](root)
 
 
@@ -156,10 +189,36 @@ def convert_hipas_case(case: Case, spacing: tuple[float, float, float], out_dir:
 
 
 # ----------------------------------------------------------------------------
+# AirRC: split the multi-value label into one binary file per structure
+# ----------------------------------------------------------------------------
+def split_airrc_labels(case: Case, label_values: dict[str, int], out_dir: Path) -> Case:
+    """Write gt_<name>.nii.gz (label == value) for each structure into out_dir (never into the raw folder).
+
+    The CT is used where it is; only the labels are new files. Existing copies are reused.
+    """
+    labels = {}
+    if "multilabel" in case.labels:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        lab_img = None
+        for name, value in label_values.items():
+            lab_out = out_dir / f"gt_{name}.nii.gz"
+            if not lab_out.exists():
+                if lab_img is None:
+                    lab_img = io.load_nifti(case.labels["multilabel"])
+                    lab_arr = np.asarray(lab_img.dataobj)
+                io.save_mask_like(lab_arr == value, lab_img, lab_out)
+            labels[name] = lab_out
+    return Case(case.dataset, case.case_id, case.image, labels, "nifti")
+
+
+# ----------------------------------------------------------------------------
 # Per-case preparation
 # ----------------------------------------------------------------------------
 def prepare_case(cfg: dict, case: Case) -> Case:
     """Return a NIfTI version of the case. Non-NIfTI data is converted into converted_root."""
+    if case.dataset == "airrc":
+        out = cfg["paths"]["converted_root"] / "airrc" / case.case_id
+        return split_airrc_labels(case, cfg["datasets"]["airrc"]["label_values"], out)
     if case.fmt == "nifti":
         return case
     if case.dataset == "hipas":

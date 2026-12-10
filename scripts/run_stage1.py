@@ -44,7 +44,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--raw-root", help="override paths.raw_root")
     ap.add_argument("--results-root", help="override paths.results_root")
     ap.add_argument("--converted-root", help="override paths.converted_root")
-    ap.add_argument("--dataset", default="all", help="parse2022 | hipas | all")
+    ap.add_argument("--dataset", default="all", help="parse2022 | hipas | airrc | all")
     ap.add_argument("--ct-dir", help="override datasets.hipas.layout.ct_dir (the one HiPaS CT folder read this run), "
                                      "e.g. 'CT Scan/Enhanced Scan (Consistent with CTPA)/CTPA (Exact PARSE match)'")
     ap.add_argument("--case", help="process a single case id, e.g. PA000053 or 107")

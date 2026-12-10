@@ -23,6 +23,12 @@ datasets:
       vein_dir: "annotation/annotation/vein"
     spacing_csv: "configs/hipas_spacing.csv"
     expected_orientation: "PLS"   # PROVISIONAL, see default.yaml
+  airrc:
+    folder: "AirRC/With labels"                          # TODO: check against your Drive
+    format: nifti
+    cases_csv: "configs/airrc_cases.csv"
+    label_values: {artery: 3, vein: 4}                   # see default.yaml
+    expected_orientation: "LPS"   # PROVISIONAL, see default.yaml
 
 # Duplicate scans between datasets (found by voxel comparison during inspection):
 #   HiPaS 001 = PARSE PA000005 (voxel-identical; HiPaS drops 0 slices)

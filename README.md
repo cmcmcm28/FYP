@@ -12,7 +12,7 @@ Pipeline/                     (= "fyp/")
 │                 frangi.py, av_separation.py, evaluation.py  <- placeholders for later stages
 ├── scripts/      inspect_data.py, run_stage1.py, slurm_stage1.sh
 ├── notebooks/    01_inspect_data.ipynb, 02_stage1_single_case.ipynb
-├── configs/      default.yaml (laptop), colab.yaml, hipas_spacing.csv
+├── configs/      default.yaml (laptop), colab.yaml, hipas_spacing.csv, airrc_cases.csv
 ├── results/      outputs, one folder per case (git-ignored)
 ├── data_converted/  NIfTI copies of HiPaS .npz files (git-ignored)
 └── requirements.txt, requirements-lock.txt
@@ -23,12 +23,12 @@ nothing writes inside it.
 
 ## Data notes (from the inspection step)
 
-| | PARSE2022 | HiPaS |
-|---|---|---|
-| format | NIfTI `.nii.gz` | `.npz`, one int16 array `data`, **no geometry** |
-| labels | artery {0,1} | artery {0,1}, vein {0,1} |
-| spacing | in header (e.g. 0.6465 × 0.6465 × 1.0 mm) | from `metadata.xlsx` on [Zenodo 14879605](https://zenodo.org/records/14879605) → `configs/hipas_spacing.csv` (250 cases) |
-| orientation | LPS | PLS (first two axes swapped relative to PARSE) |
+| | PARSE2022 | HiPaS | AirRC |
+|---|---|---|---|
+| format | NIfTI `.nii.gz` | `.npz`, one int16 array `data`, **no geometry** | NIfTI: `<UID> (Resampled).nii.gz`, the `.mhd` CT resampled onto the 1 mm label grid by `airrc_check.py` |
+| labels | artery {0,1} | artery {0,1}, vein {0,1} | one file: 3 = artery, 4 = vein (1, 2 = airway, unused); split into `gt_artery`, `gt_vein` |
+| spacing | in header (e.g. 0.6465 × 0.6465 × 1.0 mm) | from `metadata.xlsx` on [Zenodo 14879605](https://zenodo.org/records/14879605) → `configs/hipas_spacing.csv` (250 cases) | 1 × 1 × 1 mm (label grid) |
+| orientation | LPS | PLS (first two axes swapped relative to PARSE) | LPS |
 
 * **HiPaS geometry.** The `.npz` files have no spacing or orientation. Spacing comes from the
   Zenodo `metadata.xlsx`. Orientation was worked out by comparing voxels with PARSE (next point). HiPaS
@@ -38,6 +38,10 @@ nothing writes inside it.
   The PARSE copies have been **removed from the dataset**, so only HiPaS 001 and 002 are processed
   (record kept in a comment above `duplicates` in the config). If both copies are ever used again,
   list the pairs under `duplicates`: **evaluation must not count them as independent cases**.
+* **AirRC case numbers.** Case folders are named by Series UID. The pipeline uses the short numbers
+  001-254 from the AirRC case map (`configs/airrc_cases.csv`, which also records contrast status), e.g.
+  `--case 026` → `results/airrc/026/`. The CT is used in place; only the split labels are written,
+  to `data_converted/airrc/<id>/`.
 
 ## Setup
 
@@ -99,7 +103,7 @@ python scripts/run_stage1.py --dataset hipas --overwrite      # redo even if fin
 |---|---|
 | `--config` | YAML config (default `configs/default.yaml`) |
 | `--raw-root`, `--results-root`, `--converted-root` | override paths |
-| `--dataset` | `parse2022`, `hipas` or `all` |
+| `--dataset` | `parse2022`, `hipas`, `airrc` or `all` |
 | `--ct-dir` | HiPaS CT folder to read this run (overrides `ct_dir` in the config) |
 | `--case ID` / `--case-index N` | single case by id / by position (for SLURM arrays) |
 | `--device` | `auto` (default), `gpu`, `cpu`. On GPU out-of-memory, a task is retried on CPU |

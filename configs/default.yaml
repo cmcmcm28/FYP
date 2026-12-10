@@ -33,6 +33,16 @@ datasets:
     # (Zenodo record 14879605); orientation is derived in src/prepare.py:hipas_affine.
     spacing_csv: "configs/hipas_spacing.csv"
     expected_orientation: "PLS"   # QC 1 (PROVISIONAL): what src/prepare.py:hipas_affine encodes
+  airrc:
+    folder: "AirRC/With labels"   # one folder per case, named by Series UID
+    format: nifti
+    # CT = "<UID> (Resampled).nii.gz": the .mhd CT resampled by airrc_check.py onto the label's 1 mm grid.
+    # Case ids are the short numbers 001-254; the number <-> UID table is configs/airrc_cases.csv.
+    cases_csv: "configs/airrc_cases.csv"
+    # The label file holds several structures; each is written as its own file gt_<name>.nii.gz
+    # (1, 2 = airway, not used here).
+    label_values: {artery: 3, vein: 4}
+    expected_orientation: "LPS"   # QC 1 (PROVISIONAL): 3 AirRC cases checked on 2026-12-10 are LPS
 
 # Duplicate scans between datasets (found by voxel comparison during inspection):
 #   HiPaS 001 = PARSE PA000005 (voxel-identical; HiPaS drops 0 slices)
