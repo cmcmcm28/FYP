@@ -306,3 +306,22 @@ All on the laptop CPU with `--fast`, so the lobe and lung masks come from the lo
 
 PA000053 is a planned test case: the flag is kept as a quality result and the masks are not
 changed.
+
+**`use_roi_subset` test (HiPaS 107, laptop CPU, `--fast`, 10 December 2026).** With it on, all 19
+masks and the QC files are identical to the code before the option was added. With it off
+(`--no-roi-subset`), the 14 masks taken from `total` differ slightly; the vessel and `candidate_av`
+masks do not use `total` and are identical. QC 1 and QC 2 still passed with no flags.
+
+| Mask | Dice (off vs on) | Volume change |
+|---|---|---|
+| lung_whole / lung_right / lung_left | 0.978 / 0.980 / 0.975 | -0.08% / -0.04% / -0.13% |
+| lobes (5) | 0.967 to 0.979 | -0.53% to +0.34% |
+| heart / aorta | 0.961 / 0.951 | +1.1% / +0.85% |
+| trachea / airway | 0.930 / 0.962 | +2.8% / +1.1% |
+| superior_vena_cava | 0.911 | -4.6% |
+| pulmonary_vein | 0.811 | +7.4% (18.0 to 19.4 mL) |
+
+Volumes barely change, but the boundaries move by a voxel or so; the small structures move most.
+This was the low-resolution `--fast` model. At full resolution (as on DICC) the differences have
+not been measured, so results made with and without `roi_subset` should not be mixed in one
+comparison.
