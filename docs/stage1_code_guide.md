@@ -130,6 +130,14 @@ reported as **"QC 1 checks that need masks"**:
 
 Details:
 - `--fast` (a lower-resolution model) only affects `total`.
+- `use_roi_subset` (config, default `true`; `--no-roi-subset` turns it off for one run). With `true`,
+  `total_roi_subset` is passed to TotalSegmentator, which first crops the CT around those structures
+  and then keeps only their labels. With `false`, `total` runs on the whole CT and writes all its
+  classes (about 117 files). The later steps (masks, QC 2) still use only the `total_roi_subset`
+  classes and ignore the other files. **Why it exists:** on UM DICC (CentOS 7, glibc 2.17)
+  TotalSegmentator 2.18 crashes (segfault) in `nnunet.py` line 825, the `np.isin` step that keeps only
+  the `roi_subset` labels. Without `roi_subset` it runs (checked on HiPaS 107). The masks are not
+  exactly the same either way, because there is no crop without it (see section 7).
 - The vessel models always run at full resolution.
 - If the GPU runs out of memory, the task is retried on the CPU.
 - A `.done` file marks a finished task, so an interrupted run redoes it and doesn't reuse half an
@@ -207,6 +215,7 @@ results/logs/stage1_<time>.log one log per run; software versions at the top
 - `time, dataset, case_id, status, seconds, device, fast, qc2_passed, lung_whole_ml,
   vessels_combined_ml, qc2_flags, error`
 - `qc1_passed, qc1_flags, qc2_needs_rerun, qc2_technical_flags, qc2_quality_flags`
+- `use_roi_subset` (whether `total` ran with `roi_subset`; also in `stage1_done.json`)
 
 Every QC column starts with `qc1_` (input checks) or `qc2_` (mask checks). `qc2_passed` /
 `qc2_flags` cover all QC 2 flags, of either type. Older summary CSVs, whose QC 2 columns started
@@ -247,9 +256,13 @@ python scripts/run_stage1.py --dataset all
 Full resolution (no `--fast`), one case:
 
 ```bash
-python scripts/run_stage1.py --dataset parse2022 --case PA000053 --device gpu \
+python scripts/run_stage1.py --dataset parse2022 --case PA000053 --device gpu --no-roi-subset \
     --raw-root <scratch path to the datasets> --results-root <results path>
 ```
+
+**On DICC always add `--no-roi-subset`** (or set `use_roi_subset: false` in the config): with
+`roi_subset`, TotalSegmentator 2.18 segfaults there (step 3 + 4). Write into a new, empty results
+folder, so no `total` output made with the other setting is reused.
 
 For many cases, use the job-array template [`scripts/slurm_stage1.sh`](../scripts/slurm_stage1.sh):
 1. Edit its `TODO` lines (partition, modules, paths).
@@ -275,6 +288,8 @@ For many cases, use the job-array template [`scripts/slurm_stage1.sh`](../script
 3. **TotalSegmentator 2.18 has no `pulmonary_artery` class** in the `total` task (see step 3 + 4).
 4. **On the laptop, only one worker process is used** when saving masks (`nr_threads: 1`). With
    more, the laptop ran out of memory.
+5. **On UM DICC, `total` must run without `roi_subset`** (`--no-roi-subset`), because TotalSegmentator
+   2.18 segfaults in its `roi_subset` step there (CentOS 7, glibc 2.17). See step 3 + 4.
 
 ---
 

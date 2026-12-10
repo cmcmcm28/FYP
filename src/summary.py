@@ -26,7 +26,9 @@ from .prepare import Case
 SUMMARY_COLUMNS = ["time", "dataset", "case_id", "status", "seconds", "device", "fast", "qc2_passed",
                    "lung_whole_ml", "vessels_combined_ml", "qc2_flags", "error",
                    # added with QC 1 / QC 2 flag types (appended so existing columns keep their position)
-                   "qc1_passed", "qc1_flags", "qc2_needs_rerun", "qc2_technical_flags", "qc2_quality_flags"]
+                   "qc1_passed", "qc1_flags", "qc2_needs_rerun", "qc2_technical_flags", "qc2_quality_flags",
+                   # added with totalseg.use_roi_subset (appended for the same reason)
+                   "use_roi_subset"]
 LIST_COLUMNS = ["qc2_flags", "qc1_flags", "qc2_technical_flags", "qc2_quality_flags"]  # joined with "; " in the CSV
 # Older summary CSVs used "qc_" for the QC 2 columns; they are renamed when the header is upgraded.
 OLD_COLUMN_NAMES = {"qc_passed": "qc2_passed", "qc_flags": "qc2_flags", "qc_needs_rerun": "qc2_needs_rerun",
@@ -100,7 +102,7 @@ def _mask_volume(qc2: dict, name: str) -> float | None:
 
 
 def write_case_summary(case: Case, case_dir: Path, device: str, fast: bool, seconds: float,
-                       qc1: dict, qc2: dict, written: dict) -> dict:
+                       qc1: dict, qc2: dict, written: dict, use_roi_subset: bool = True) -> dict:
     """Build the case summary and save it as stage1_done.json.
 
     Written last: if anything before this failed, the case is not marked done and is retried.
@@ -110,6 +112,7 @@ def write_case_summary(case: Case, case_dir: Path, device: str, fast: bool, seco
     summary = {
         "dataset": case.dataset, "case_id": case.case_id, "status": "done",
         "seconds": round(seconds, 1), "device": device, "fast": fast,
+        "use_roi_subset": use_roi_subset,
         "qc2_passed": qc2["passed"], "qc2_flags": qc2["flags"],
         "qc1_passed": qc1["passed"], "qc1_flags": [f["message"] for f in qc1["flags"]],
         "qc2_needs_rerun": qc2["needs_rerun"],

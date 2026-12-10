@@ -51,13 +51,19 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--case-index", type=int, help="process the N-th case (0-based) of the selection; for SLURM arrays")
     ap.add_argument("--device", choices=["auto", "gpu", "cpu"], help="default from config (auto)")
     ap.add_argument("--fast", action="store_true", default=None, help="3 mm 'total' model (quick tests only)")
+    ap.add_argument("--no-roi-subset", dest="use_roi_subset", action="store_false", default=None,
+                    help="run 'total' without roi_subset (sets totalseg.use_roi_subset=false; needed on UM DICC)")
     ap.add_argument("--overwrite", action="store_true", default=None, help="redo cases that are already done")
     ap.add_argument("--list", action="store_true", help="list selected cases and exit")
     return ap.parse_args()
 
 
-def process_case(cfg: dict, case: prepare.Case, device: str, fast: bool = False, overwrite: bool = False) -> dict:
-    """Stage 1 for one case. Returns its summary (also saved as stage1_done.json)."""
+def process_case(cfg: dict, case: prepare.Case, device: str, fast: bool = False, overwrite: bool = False,
+                 use_roi_subset: bool | None = None) -> dict:
+    """Stage 1 for one case. Returns its summary (also saved as stage1_done.json).
+    use_roi_subset=None takes totalseg.use_roi_subset from the config (default true)."""
+    if use_roi_subset is None:
+        use_roi_subset = cfg["totalseg"].get("use_roi_subset", True)
     case_dir = summary.case_dir_for(cfg, case)
     if summary.is_done(cfg, case) and not overwrite:
         log.info("[%s/%s] already done, skipping", case.dataset, case.case_id)
@@ -66,7 +72,8 @@ def process_case(cfg: dict, case: prepare.Case, device: str, fast: bool = False,
 
     with summary.case_log(case_dir):
         t0 = time.time()
-        log.info("[%s/%s] start (device=%s, fast=%s)", case.dataset, case.case_id, device, fast)
+        log.info("[%s/%s] start (device=%s, fast=%s, use_roi_subset=%s)", case.dataset, case.case_id, device, fast,
+                 use_roi_subset)
 
         # 1. Prepare: NIfTI CT (HiPaS converted) + metadata
         nifti_case = prepare.prepare_case(cfg, case)
@@ -79,7 +86,7 @@ def process_case(cfg: dict, case: prepare.Case, device: str, fast: bool = False,
 
         # 3+4. TotalSegmentator: anatomy ("total") and lung vessels
         raw_dirs = totalseg_runner.run_all_tasks(cfg["totalseg"], nifti_case.image, case_dir / "totalseg_raw",
-                                                 device, fast)
+                                                 device, fast, use_roi_subset)
 
         # Derived masks: lungs, airway, vessels
         written = masks.build_stage1_masks(ct, raw_dirs, case_dir)
@@ -90,7 +97,8 @@ def process_case(cfg: dict, case: prepare.Case, device: str, fast: bool = False,
         qc1 = qc1_input.run_mask_checks(cfg, ct, case_dir, qc1)
 
         # 6. Summary + done marker (written last)
-        result = summary.write_case_summary(case, case_dir, device, fast, time.time() - t0, qc1, qc2, written)
+        result = summary.write_case_summary(case, case_dir, device, fast, time.time() - t0, qc1, qc2, written,
+                                            use_roi_subset)
         log.info("[%s/%s] done in %.0f s, QC 1 %s, QC 2 %s", case.dataset, case.case_id, result["seconds"],
                  "passed" if qc1["passed"] else f"{len(qc1['flags'])} flag(s)",
                  "passed" if qc2["passed"] else f"{len(qc2['technical_flags'])} technical (rerun) / "
@@ -110,6 +118,7 @@ def main() -> None:
         return
 
     fast = cfg["totalseg"]["fast"] if args.fast is None else args.fast
+    use_roi_subset = cfg["totalseg"].get("use_roi_subset", True) if args.use_roi_subset is None else args.use_roi_subset
     overwrite = cfg["run"]["overwrite"] if args.overwrite is None else args.overwrite
     results_root = cfg["paths"]["results_root"]
     log_file = summary.setup_run_logging(results_root)
@@ -118,8 +127,8 @@ def main() -> None:
     # Versions go at the top of every run log so results can be traced to exact software.
     log.info("software versions: %s", json.dumps(totalseg_runner.software_versions()))
     log.info("raw_root (read-only): %s", cfg["paths"]["raw_root"])
-    log.info("results_root: %s | %d case(s) | device=%s fast=%s overwrite=%s",
-             results_root, len(cases), device, fast, overwrite)
+    log.info("results_root: %s | %d case(s) | device=%s fast=%s use_roi_subset=%s overwrite=%s",
+             results_root, len(cases), device, fast, use_roi_subset, overwrite)
     if fast:
         log.warning("fast mode: 'total' masks are lower resolution; use only for testing")
 
@@ -130,7 +139,8 @@ def main() -> None:
             log.info("[%s/%s] already done, skipping", case.dataset, case.case_id)
             continue
         try:
-            summary.append_summary(results_root, process_case(cfg, case, device, fast=fast, overwrite=overwrite))
+            summary.append_summary(results_root, process_case(cfg, case, device, fast=fast, overwrite=overwrite,
+                                                               use_roi_subset=use_roi_subset))
             n_ok += 1
         except Exception as e:  # keep the batch going; the failed case stays "not done" and is retried next run
             n_fail += 1

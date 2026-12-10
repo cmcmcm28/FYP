@@ -57,6 +57,13 @@ totalseg:
   device: auto        # auto | gpu | cpu  (auto = gpu if a CUDA PyTorch build sees a GPU)
   fast: false         # true = 3 mm "total" model for quick CPU tests. Vessel tasks always run full-res.
   nr_threads: 1       # resampling/saving worker processes; >1 needs much more RAM (each holds a full volume)
+  # true  = ask the "total" task only for total_roi_subset (TotalSegmentator crops the CT to those
+  #         structures first, then keeps only their labels).
+  # false = run "total" on the whole CT with all its classes (roi_subset=None); later steps still use
+  #         only the classes in total_roi_subset and ignore the other files.
+  # Use false on UM DICC (CentOS 7, glibc 2.17): there TotalSegmentator 2.18 segfaults in
+  # nnunet.py line 825 (np.isin for roi_subset). Same as --no-roi-subset for a single run.
+  use_roi_subset: true
   # Structures requested from the "total" task (roi_subset). Validated against the
   # installed TotalSegmentator at runtime; names that don't exist are dropped with a warning.
   # (TotalSegmentator 2.18 has no "pulmonary_artery" class in the total task.)

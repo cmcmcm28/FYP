@@ -123,15 +123,24 @@ def expected_outputs(ts_cfg: dict) -> dict[str, list[str]]:
     return out
 
 
-def run_all_tasks(ts_cfg: dict, ct_path: Path, raw_dir: Path, device: str, fast: bool) -> dict[str, Path]:
-    """Run the "total" task (with roi_subset) and every configured vessel task.
+def run_all_tasks(ts_cfg: dict, ct_path: Path, raw_dir: Path, device: str, fast: bool,
+                  use_roi_subset: bool = True) -> dict[str, Path]:
+    """Run the "total" task and every configured vessel task.
+
+    use_roi_subset=True passes total_roi_subset to TotalSegmentator as roi_subset. False runs "total"
+    with roi_subset=None (all classes, whole CT): needed on UM DICC (CentOS 7, glibc 2.17), where
+    TotalSegmentator 2.18 segfaults in its roi_subset filtering (nnunet.py, np.isin). Either way the
+    later steps use only the total_roi_subset classes and ignore any other files.
 
     Returns {task name: its raw output folder}, the input for masks.build_stage1_masks.
     """
     roi = validate_roi_subset(ts_cfg["total_roi_subset"], "total")
     log.info("  total-task classes used: %s", roi)
+    if not use_roi_subset:
+        log.info("  use_roi_subset=false: running 'total' with roi_subset=None (all classes, uncropped)")
     nthr = ts_cfg.get("nr_threads", 1)
-    raw_dirs = {"total": run_task(ct_path, raw_dir / "total", "total", device, fast, roi, nthr)}
+    raw_dirs = {"total": run_task(ct_path, raw_dir / "total", "total", device, fast,
+                                  roi if use_roi_subset else None, nthr)}
     for task in ts_cfg["vessel_tasks"]:
         log.info("  %s classes: %s", task, task_classes(task))
         raw_dirs[task] = run_task(ct_path, raw_dir / task, task, device, fast, None, nthr)

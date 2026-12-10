@@ -43,6 +43,7 @@ totalseg:
   device: auto
   fast: false
   nr_threads: 2       # Colab has ~12 GB RAM on the standard GPU runtime; raise only on high-RAM runtimes
+  use_roi_subset: true  # false = "total" without roi_subset (needed on UM DICC; see default.yaml)
   total_roi_subset:
     - lung_upper_lobe_left
     - lung_lower_lobe_left
