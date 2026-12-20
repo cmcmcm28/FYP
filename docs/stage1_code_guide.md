@@ -65,7 +65,7 @@ To change behaviour, edit the settings file, not the code.
 | [`src/viz.py`](../src/viz.py) | Draws masks overlaid on the CT, for the notebooks. |
 | [`notebooks/`](../notebooks/) | The same pipeline run on a single scan, with pictures, for exploring. |
 | [`scripts/slurm_stage1.sh`](../scripts/slurm_stage1.sh) | Template for running the batch on the university cluster. |
-| `src/frangi.py`, `src/av_separation.py`, `src/evaluation.py` | Empty placeholders for the later stages. |
+| `src/frangi.py` and the other Stage 2 files | Stage 2 (Frangi; later Simple_AV_seg): see [`stage2_code_guide.md`](stage2_code_guide.md). `src/av_separation.py` and `src/evaluation.py` are still placeholders. |
 
 ---
 

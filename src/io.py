@@ -77,3 +77,19 @@ def save_mask_like(mask: np.ndarray, reference: nib.Nifti1Image, path: Path) -> 
     out = nib.Nifti1Image(mask.astype(np.uint8), reference.affine, header)
     path.parent.mkdir(parents=True, exist_ok=True)
     nib.save(out, str(path))
+
+
+def save_float_like(volume: np.ndarray, reference: nib.Nifti1Image, path: Path) -> None:
+    """Save a continuous (float32) map, e.g. Frangi vesselness or model logits, on the CT's grid.
+
+    Same rule as save_mask_like (the CT's affine AND header), but the values are kept as float32
+    instead of being cast to 0/1, so a saved map can be re-thresholded later.
+    """
+    if volume.shape != reference.shape[:3]:
+        raise ValueError(f"volume shape {volume.shape} != reference {reference.shape[:3]}")
+    header = reference.header.copy()
+    header.set_data_dtype(np.float32)
+    header.set_slope_inter(1, 0)  # store the values as they are (no CT slope/intercept)
+    out = nib.Nifti1Image(volume.astype(np.float32), reference.affine, header)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    nib.save(out, str(path))

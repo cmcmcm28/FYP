@@ -61,20 +61,21 @@ def start_case_dir(case_dir: Path, overwrite: bool) -> None:
 # ----------------------------------------------------------------------------
 # Logging
 # ----------------------------------------------------------------------------
-def setup_run_logging(results_root: Path) -> Path:
-    """One log file per run in results/logs/, plus output to the screen."""
+def setup_run_logging(results_root: Path, name: str = "stage1") -> Path:
+    """One log file per run in results/logs/<name>_<time>.log, plus output to the screen.
+    name lets later stages (e.g. "frangi") use the same logging without mixing their logs with Stage 1."""
     log_dir = results_root / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
-    log_file = log_dir / f"stage1_{time.strftime('%Y%m%d_%H%M%S')}.log"
+    log_file = log_dir / f"{name}_{time.strftime('%Y%m%d_%H%M%S')}.log"
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler(log_file)])
     return log_file
 
 
 @contextmanager
-def case_log(case_dir: Path):
-    """While active, everything logged is also written to <case_dir>/stage1.log."""
-    handler = logging.FileHandler(case_dir / "stage1.log", mode="a")
+def case_log(case_dir: Path, name: str = "stage1"):
+    """While active, everything logged is also written to <case_dir>/<name>.log (default stage1.log)."""
+    handler = logging.FileHandler(case_dir / f"{name}.log", mode="a")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     logging.getLogger().addHandler(handler)
     try:

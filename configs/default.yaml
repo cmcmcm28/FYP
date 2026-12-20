@@ -109,3 +109,66 @@ qc1:
 
 run:
   overwrite: false    # false = skip finished cases (lets a crashed batch resume)
+
+# ---------------------------------------------------------------------------------------------
+# Stage 2 (Frangi, Simple_AV_seg): finding Stage 1 files written on another machine
+# ---------------------------------------------------------------------------------------------
+# ct_metadata.json stores absolute paths. When results made on UM DICC are read on the laptop (or the
+# other way round), a stored path that does not exist here is tried again with its prefix replaced
+# (first matching entry wins). Relative local prefixes are taken from the project root. If the CT is
+# still not found, it is rebuilt from the raw data with prepare.prepare_case and checked against
+# ct_metadata.json (shape and affine). See src/stage1_inputs.py.
+path_map:
+  "/scr/user/chinming/fyp_data/converted": "data_converted"   # DICC converted_root -> laptop
+  "/scr/user/chinming/fyp_data/results": "results"            # DICC results_root -> laptop
+
+# ---------------------------------------------------------------------------------------------
+# Stage 2a: Frangi vesselness (scripts/run_frangi.py, src/frangi.py). CPU.
+# The mask is arteries + veins together. Values marked PROVISIONAL are to be tuned on ~10 HiPaS
+# cases and then frozen; frangi_done.json records the values used for every case.
+# ---------------------------------------------------------------------------------------------
+frangi:
+  # normalised = scale-normalised Frangi with a fixed gamma (default; see src/frangi.py header).
+  # skimage    = plain skimage.filters.frangi, for comparison only (writes frangi_skimage/).
+  mode: normalised
+
+  # HU window and gamma MUST BE TUNED AND FROZEN TOGETHER: the CT is clipped to hu_window and scaled
+  # to 0..1, and gamma is measured in those 0..1 units. Changing the window changes the contrast of
+  # every vessel in those units, so a gamma (and threshold) tuned for one window is wrong for another.
+  hu_window: [-1000, 300]   # PROVISIONAL. Lung air ~ -1000 to -850 HU; non-contrast blood ~ +40 HU; the
+                            # upper limit stops bone / dense contrast from dominating the Hessian.
+  gamma: 0.15               # PROVISIONAL. Structuredness scale, on the sigma^2-normalised Hessian (0..1 units).
+                            # A well-seen vessel (~+40 HU in lung at -850 HU) has contrast ~0.69 here and a
+                            # normalised Hessian norm of ~0.3 at its best scale; 0.15 ~ half of that (Frangi's
+                            # own rule of thumb), so faint subsegmental vessels (~0.1) still score.
+  skimage_gamma: null       # mode skimage only: null = skimage's automatic gamma (half the max Hessian norm of the image)
+
+  # Scales in mm, converted to voxels of the isotropic grid. A solid tube of radius r gives its
+  # strongest response at sigma ~ 0.7 r (measured on synthetic tubes; theory r/sqrt(2)), i.e.
+  # sigma ~ 0.35 x vessel diameter. Typical intrapulmonary vessel diameters on adult CT (approximate):
+  #   lobar             ~ 7-12 mm  -> sigma ~ 2.5-4.2 mm
+  #   segmental         ~ 4-7 mm   -> sigma ~ 1.4-2.5 mm
+  #   subsegmental      ~ 2-4 mm   -> sigma ~ 0.7-1.4 mm
+  #   smaller branches  ~ 1-2 mm   -> sigma ~ 0.35-0.7 mm: at or below the voxel size (0.5-1.0 mm), so not resolvable
+  # Each scale responds over a broad range of sizes, so ~1.5x steps cover 2-12 mm. The smallest scale is
+  # kept just above one voxel (HiPaS ~0.7 mm): below 1 voxel, skimage switches to a 12x longer filter
+  # kernel (slow) and the result is dominated by noise. The hilum and central vessels lie outside the
+  # lung mask and are not part of this mask.
+  sigmas_mm: [0.75, 1.25, 2.0, 3.0, 4.0]   # PROVISIONAL
+  alpha: 0.5                # PROVISIONAL. Plate suppression (Frangi's default): lower = stricter against sheets (fissures, airway walls)
+  beta: 0.5                 # Blob suppression (Frangi's default; not planned for tuning)
+  threshold:                # PROVISIONAL. Binary mask = vesselness >= threshold. Per mode, because the two
+    normalised: 0.10        # modes give differently scaled vesselness. Re-threshold without re-filtering:
+    skimage: 0.10           #   python scripts/run_frangi.py --case <id> --rethreshold --threshold <t>
+  airway_dilation_mm: 2.0   # PROVISIONAL. The airway mask is the lumen; its bright wall (~1-2 mm in lobar/segmental
+                            # bronchi) looks like a vessel to the filter. Voxels within this distance of the airway are removed.
+  # Processing (not tuned values; they do not change the result, only memory/time):
+  crop_margin_mm: 10        # margin around the lung bounding box that is filtered
+  iso_spacing_mm: null      # isotropic voxel size; null = the CT's finest spacing (no in-plane detail lost)
+  slab_slices: 96           # mode normalised: slab height (isotropic slices). Lower it if RAM runs out.
+
+# QC for Stage 2 outputs (src/qc_stage2.py). Flags only; they never change a mask.
+qc_stage2:
+  min_component_ml: 1.0             # as qc2: smaller components count as small fragments
+  min_inside_lung: 0.80             # Frangi: share of mask voxels inside the (3-voxel dilated) lung mask
+  frangi_percent_of_lung: [1, 15]   # PROVISIONAL: same plausible range as qc2.vessel_percent_of_lung

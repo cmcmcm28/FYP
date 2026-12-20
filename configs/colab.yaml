@@ -78,3 +78,24 @@ qc1:                          # QC 1, ALL PROVISIONAL; reasons in default.yaml
 
 run:
   overwrite: false
+
+path_map: {}                  # stored prefix -> local prefix; see default.yaml
+
+frangi:                       # reasons and PROVISIONAL notes in default.yaml
+  mode: normalised
+  hu_window: [-1000, 300]     # PROVISIONAL; freeze together with gamma
+  gamma: 0.15                 # PROVISIONAL; freeze together with hu_window
+  skimage_gamma: null
+  sigmas_mm: [0.75, 1.25, 2.0, 3.0, 4.0]   # PROVISIONAL
+  alpha: 0.5                  # PROVISIONAL
+  beta: 0.5
+  threshold: {normalised: 0.10, skimage: 0.10}   # PROVISIONAL
+  airway_dilation_mm: 2.0     # PROVISIONAL
+  crop_margin_mm: 10
+  iso_spacing_mm: null
+  slab_slices: 64             # Colab has ~12 GB RAM
+
+qc_stage2:
+  min_component_ml: 1.0
+  min_inside_lung: 0.80
+  frangi_percent_of_lung: [1, 15]   # PROVISIONAL

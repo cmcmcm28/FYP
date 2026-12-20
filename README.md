@@ -1,4 +1,4 @@
-# FYP pulmonary vessel pipeline: Stage 1 (anatomical masks)
+# FYP pulmonary vessel pipeline: Stage 1 (anatomical masks) and Stage 2 (vessel methods)
 
 Stage 1 prepares chest CT data and builds anatomical masks with
 [TotalSegmentator](https://github.com/wasserth/TotalSegmentator): lung lobes, left/right/whole lung,
@@ -9,8 +9,10 @@ later stages (Frangi baseline, artery/vein separation, evaluation).
 Pipeline/                     (= "fyp/")
 ├── src/          one file per Stage 1 step: prepare.py, qc1_input.py, totalseg_runner.py, masks.py,
 │                 qc2_masks.py, summary.py; shared helpers: io.py, config.py, viz.py
-│                 frangi.py, av_separation.py, evaluation.py  <- placeholders for later stages
-├── scripts/      inspect_data.py, run_stage1.py, slurm_stage1.sh
+│                 Stage 2: stage1_inputs.py, frangi.py, qc_stage2.py, stage2_records.py
+│                 av_separation.py, evaluation.py  <- placeholders for later stages
+├── scripts/      inspect_data.py, run_stage1.py, slurm_stage1.sh, run_frangi.py
+├── tests/        test_frangi.py (synthetic checks; run with python tests/test_frangi.py)
 ├── notebooks/    01_inspect_data.ipynb, 02_stage1_single_case.ipynb
 ├── configs/      default.yaml (laptop), colab.yaml, hipas_spacing.csv, airrc_cases.csv
 ├── results/      outputs, one folder per case (git-ignored)
@@ -173,8 +175,30 @@ results/stage1_summary.csv        one row per processed case
    Segmentations module, **Show 3D** renders the lungs, airway and vessels.
 4. Ground truth for HiPaS is in `data_converted/hipas/<id>/gt_artery.nii.gz` and `gt_vein.nii.gz`.
 
+## Stage 2a: Frangi vesselness (CPU)
+
+A classical, training-free vessel filter run on the CT inside the Stage 1 lung mask, with the
+airway walls removed. The mask contains **arteries and veins together**. Plain-language guide:
+[`docs/stage2_code_guide.md`](docs/stage2_code_guide.md).
+
+```powershell
+python tests/test_frangi.py                                        # synthetic checks, ~15 s
+python scripts/run_frangi.py --dataset hipas --case 107            # needs Stage 1 done for the case
+python scripts/run_frangi.py --dataset hipas --case 107 --mode skimage   # plain skimage, for comparison
+python scripts/run_frangi.py --dataset hipas --case 107 --rethreshold --threshold 0.15   # no re-filtering
+```
+* Default `mode: normalised`: scale-normalised Frangi with a fixed `gamma` (plain skimage gives wide
+  vessels low scores and sets `gamma` per image; see the guide, section 3.4).
+* The CT is resampled to cubic voxels before filtering and the result is resampled back to the CT grid.
+* Scales are set in mm (`frangi.sigmas_mm`). The HU window, `gamma`, `alpha`, threshold and airway
+  dilation are **PROVISIONAL** (to be tuned on ~10 HiPaS cases; window and `gamma` frozen together).
+* Outputs in `results/<ds>/<case>/frangi/` (`frangi_skimage/` for mode skimage): `vesselness.nii.gz`
+  (float, before masking), `frangi_vessels.nii.gz`, `airway_excluded.nii.gz`, `qc.json/csv`,
+  `frangi_done.json`; one row per case in `results/frangi_summary.csv`.
+* Results copied from UM DICC: stored CT paths are mapped with `path_map` in the config, or the CT is
+  rebuilt from the raw data and checked against `ct_metadata.json`.
+
 ## Later stages (not implemented)
 
-* `src/frangi.py`: Frangi vesselness inside `masks/lung_whole`, with `masks/airway` removed.
-* `src/av_separation.py`: artery/vein methods. Outputs go in `results/<ds>/<case>/av/<method>/`.
+* `src/av_separation.py`: artery/vein methods (Simple_AV_seg next). Outputs go in `results/<ds>/<case>/av/<method>/`.
 * `src/evaluation.py`: comparison with ground truth (watch the HiPaS/PARSE duplicates).
