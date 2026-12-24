@@ -172,3 +172,18 @@ qc_stage2:
   min_component_ml: 1.0             # as qc2: smaller components count as small fragments
   min_inside_lung: 0.80             # Frangi: share of mask voxels inside the (3-voxel dilated) lung mask
   frangi_percent_of_lung: [1, 15]   # PROVISIONAL: same plausible range as qc2.vessel_percent_of_lung
+  av_percent_of_lung: [0.5, 15]     # PROVISIONAL: artery or vein mask as % of lung volume (each includes central vessels)
+  av_max_overlap_percent: 5         # PROVISIONAL: voxels labelled both artery and vein, % of the smaller mask
+
+# Stage 2b: artery/vein separation with Simple_AV_seg (src/av_separation.py, scripts/run_av_seg.py). GPU only.
+# The author's code and weights are NOT copied into this repo; point to them here (or with --repo-dir /
+# --weights-dir; scripts/slurm_av_seg.sh sets both). Relative paths are from the project root.
+simple_av_seg:
+  repo_dir: "external/Simple_AV_seg"       # git clone https://github.com/Tohsaka194/Simple_AV_seg (git-ignored folder)
+  weights_dir: "external/Simple_HiPaS"     # Simple_HiPaS_checkpoint.zip from Zenodo 17073997, unzipped:
+                                           #   lung.pth, main_AV.pth, AV_stage_1.pth (CARVE.pth is not used)
+  expected_commit: "5373c8e3c7a72e7b68ab1530a0915c8acb12b13b"   # checked commit; another one gives a warning
+  red_cnn: true             # RED-CNN denoising before segmentation, as in the author's example. Off = a Tier 1
+                            # variant (--no-red-cnn), saved to av/simple_av_seg_no_redcnn/.
+  mask_threshold: 0.5       # the AUTHOR's cut-off on the logits (logit > 0.5); kept to reproduce the published
+                            # behaviour. Not tuned by us. The logits are saved, so another cut-off needs no rerun.

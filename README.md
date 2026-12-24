@@ -10,9 +10,12 @@ Pipeline/                     (= "fyp/")
 ├── src/          one file per Stage 1 step: prepare.py, qc1_input.py, totalseg_runner.py, masks.py,
 │                 qc2_masks.py, summary.py; shared helpers: io.py, config.py, viz.py
 │                 Stage 2: stage1_inputs.py, frangi.py, qc_stage2.py, stage2_records.py
-│                 av_separation.py, evaluation.py  <- placeholders for later stages
-├── scripts/      inspect_data.py, run_stage1.py, slurm_stage1.sh, run_frangi.py
-├── tests/        test_frangi.py (synthetic checks; run with python tests/test_frangi.py)
+│                 av_separation.py (Simple_AV_seg); evaluation.py  <- placeholder
+├── scripts/      inspect_data.py, run_stage1.py, slurm_stage1.sh, run_frangi.py,
+│                 run_av_seg.py, slurm_av_seg.sh, download_avseg.sh, check_avseg_install.sh,
+│                 compare_frangi_gt.py, compare_masks.py (Stage 1 old-vs-new mask check)
+├── tests/        test_frangi.py, test_av_separation.py (CPU; run with python tests/<file>),
+│                 avseg_equivalence.py (GPU: wrapper vs the author's code)
 ├── notebooks/    01_inspect_data.ipynb, 02_stage1_single_case.ipynb
 ├── configs/      default.yaml (laptop), colab.yaml, hipas_spacing.csv, airrc_cases.csv
 ├── results/      outputs, one folder per case (git-ignored)
@@ -198,7 +201,24 @@ python scripts/run_frangi.py --dataset hipas --case 107 --rethreshold --threshol
 * Results copied from UM DICC: stored CT paths are mapped with `path_map` in the config, or the CT is
   rebuilt from the raw data and checked against `ct_metadata.json`.
 
+## Stage 2b: Simple_AV_seg artery/vein separation (GPU, UM DICC)
+
+Runs the published Simple_AV_seg networks (unofficial HiPaS implementation) unchanged and maps the
+result back onto the CT grid. Guide: [`docs/stage2_code_guide.md`](docs/stage2_code_guide.md), section 8.
+
+```bash
+bash scripts/check_avseg_install.sh          # dry run first: would MONAI change torch/numpy/nibabel?
+~/envs/fyp/bin/pip install -r requirements-avseg.txt   # only if SAFE (else a separate env: guide 8.5)
+bash scripts/download_avseg.sh               # author's code + weights into external/ (not in this repo)
+sbatch --export=ALL,CASE=107,EQUIV=1 scripts/slurm_av_seg.sh   # equivalence test first
+sbatch --export=ALL,CASE=107 scripts/slurm_av_seg.sh           # one case
+```
+* Outputs in `results/<ds>/<case>/av/simple_av_seg/`: `artery.nii.gz`, `vein.nii.gz` (logit > 0.5, the
+  author's cut-off), `artery_logit.nii.gz`, `vein_logit.nii.gz`, `qc.json/csv`, `av_done.json` (with the
+  author's repo commit); one row per case in `results/av_simple_av_seg_summary.csv`.
+* RED-CNN denoising is on by default; `--no-red-cnn` writes to `av/simple_av_seg_no_redcnn/`.
+* Needs a CUDA GPU; without one it stops with a message (no CPU path).
+
 ## Later stages (not implemented)
 
-* `src/av_separation.py`: artery/vein methods (Simple_AV_seg next). Outputs go in `results/<ds>/<case>/av/<method>/`.
 * `src/evaluation.py`: comparison with ground truth (watch the HiPaS/PARSE duplicates).

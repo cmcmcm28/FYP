@@ -1,0 +1,8 @@
+# Extra packages for Stage 2b (Simple_AV_seg, GPU), on top of requirements.txt:
+#   pip install -r requirements-avseg.txt
+# torch must be a CUDA build on the cluster (see requirements.txt for the index URL).
+# The author did not pin versions; this is the newest MONAI at the time of writing (Dec 2026).
+# The equivalence test (tests/avseg_equivalence.py) runs the author's code and our wrapper with the
+# SAME installed versions, so it checks the wrapper, not version differences. The version used is
+# recorded in every av_done.json.
+monai==1.6.2

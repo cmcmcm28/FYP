@@ -18,6 +18,8 @@ Examples (run from the project root, with the venv active):
     python scripts/run_frangi.py --dataset hipas --case 107 --mode both
     # new threshold / airway dilation from the saved vesselness map (seconds, no filtering)
     python scripts/run_frangi.py --dataset hipas --case 107 --rethreshold --threshold 0.15
+    # test run with another sigma list, kept apart -> results/hipas/107/frangi_smallsigma/
+    python scripts/run_frangi.py --dataset hipas --case 107 --sigmas-mm 0.5 0.75 1.25 2 3 4 --variant smallsigma
     # whole dataset; finished cases are skipped, so re-running resumes a crashed batch
     python scripts/run_frangi.py --dataset hipas
 """
@@ -41,7 +43,7 @@ log = logging.getLogger("run_frangi")
 
 DONE_NAME = "frangi_done.json"
 SUMMARY_CSV = "frangi_summary.csv"
-CSV_COLUMNS = ["time", "dataset", "case_id", "status", "mode", "seconds", "threshold", "gamma",
+CSV_COLUMNS = ["time", "dataset", "case_id", "status", "mode", "variant", "seconds", "threshold", "gamma",
                "airway_dilation_mm", "vessels_ml", "percent_of_lung", "n_components", "qc_passed",
                "qc_needs_rerun", "qc_technical_flags", "qc_quality_flags", "ct_found_by", "error"]
 LIST_COLUMNS = ("qc_technical_flags", "qc_quality_flags")
@@ -63,6 +65,9 @@ def parse_args() -> argparse.Namespace:
                     help="rebuild the binary mask from the saved vesselness map (no filtering)")
     ap.add_argument("--threshold", type=float, help="override frangi.threshold for the chosen mode")
     ap.add_argument("--airway-dilation-mm", type=float, help="override frangi.airway_dilation_mm")
+    ap.add_argument("--sigmas-mm", type=float, nargs="+", help="override frangi.sigmas_mm (use with --variant)")
+    ap.add_argument("--variant", help="name of a test run: output goes to frangi_<variant>/ (or "
+                                      "frangi_skimage_<variant>/) so the default result is not overwritten")
     ap.add_argument("--overwrite", action="store_true", default=None, help="redo cases that are already done")
     ap.add_argument("--list", action="store_true", help="list selected cases and exit")
     return ap.parse_args()
@@ -96,7 +101,7 @@ def case_record(case: prepare.Case, inp: stage1_inputs.Stage1Inputs, st: frangi.
         "dataset": case.dataset, "case_id": case.case_id, "status": "done", "method": "frangi",
         "seconds": round(seconds, 1),
         # The settings that define the mask (also the ones to freeze together after tuning).
-        "mode": st.mode, "gamma": st.gamma, "sigmas_mm": st.sigmas_mm, "hu_window": list(st.hu_window),
+        "mode": st.mode, "variant": st.variant, "gamma": st.gamma, "sigmas_mm": st.sigmas_mm, "hu_window": list(st.hu_window),
         "threshold": st.threshold, "alpha": st.alpha, "beta": st.beta,
         "airway_dilation_mm": st.airway_dilation_mm, "settings": st.as_record(), "processing": processing,
         "ct_nifti": str(inp.ct_path), "ct_found_by": inp.ct_found_by,
@@ -118,7 +123,7 @@ def case_record(case: prepare.Case, inp: stage1_inputs.Stage1Inputs, st: frangi.
 def process_case(cfg: dict, case: prepare.Case, st: frangi.FrangiSettings, overwrite: bool = False) -> dict:
     """Frangi for one case (one mode). Returns its record (also saved as frangi_done.json)."""
     case_dir = summary.case_dir_for(cfg, case)
-    out_dir = case_dir / frangi.OUTPUT_FOLDERS[st.mode]
+    out_dir = case_dir / frangi.output_folder(st)
     if stage2_records.is_done(out_dir, DONE_NAME) and not overwrite:
         log.info("[%s/%s] frangi %s already done, skipping", case.dataset, case.case_id, st.mode)
         return stage2_records.load_done(out_dir, DONE_NAME)
@@ -158,7 +163,7 @@ def rethreshold_case(cfg: dict, case: prepare.Case, st: frangi.FrangiSettings) -
     """New binary mask from the saved vesselness map with st.threshold / st.airway_dilation_mm.
     The filter is not run again; the previous threshold is kept in rethreshold_history."""
     case_dir = summary.case_dir_for(cfg, case)
-    out_dir = case_dir / frangi.OUTPUT_FOLDERS[st.mode]
+    out_dir = case_dir / frangi.output_folder(st)
     if not stage2_records.is_done(out_dir, DONE_NAME):
         raise FileNotFoundError(f"no finished frangi {st.mode} run in {out_dir}: run without --rethreshold first")
     old = stage2_records.load_done(out_dir, DONE_NAME)
@@ -190,6 +195,8 @@ def rethreshold_case(cfg: dict, case: prepare.Case, st: frangi.FrangiSettings) -
 
 def main() -> None:
     args = parse_args()
+    if args.sigmas_mm and not args.variant:
+        sys.exit("--sigmas-mm needs --variant NAME, so a test sigma list never overwrites the default result")
     cfg = apply_overrides(load_config(args.config), args.raw_root, args.results_root, args.converted_root)
     if args.ct_dir:
         cfg["datasets"]["hipas"]["layout"]["ct_dir"] = args.ct_dir
@@ -212,11 +219,14 @@ def main() -> None:
 
     n_ok = n_fail = n_skip = 0
     for mode in modes:
-        st_template = frangi.settings_from_config(cfg["frangi"], mode, args.threshold, args.airway_dilation_mm)
+        def settings():
+            return frangi.settings_from_config(cfg["frangi"], mode, args.threshold, args.airway_dilation_mm,
+                                               args.sigmas_mm, args.variant)
+        st_template = settings()
         log.info("frangi settings (%s): %s", mode, json.dumps(st_template.as_record()))
         for case in cases:
-            st = frangi.settings_from_config(cfg["frangi"], mode, args.threshold, args.airway_dilation_mm)
-            out_dir = summary.case_dir_for(cfg, case) / frangi.OUTPUT_FOLDERS[mode]
+            st = settings()
+            out_dir = summary.case_dir_for(cfg, case) / frangi.output_folder(st)
             if not args.rethreshold and stage2_records.is_done(out_dir, DONE_NAME) and not overwrite:
                 n_skip += 1
                 log.info("[%s/%s] frangi %s already done, skipping", case.dataset, case.case_id, mode)
@@ -232,7 +242,7 @@ def main() -> None:
                           traceback.format_exc())
                 stage2_records.append_csv(results_root / SUMMARY_CSV, CSV_COLUMNS,
                                           {"dataset": case.dataset, "case_id": case.case_id, "status": "failed",
-                                           "mode": mode, "error": summary.root_cause(e)}, LIST_COLUMNS)
+                                           "mode": mode, "variant": args.variant, "error": summary.root_cause(e)}, LIST_COLUMNS)
 
     log.info("finished: %d done, %d skipped, %d failed. Log: %s", n_ok, n_skip, n_fail, log_file)
     sys.exit(1 if n_fail else 0)

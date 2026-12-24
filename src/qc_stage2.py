@@ -9,8 +9,8 @@ What: for one method's output folder:
       Flags have the same two types as QC 2 (src/qc2_masks.py), decided by cause:
         technical -> the run went wrong (file missing, wrong grid, not 0/1, NaN, the method's
                      continuous output all zero, or ALL masks of the method empty): RERUN;
-        quality   -> the method ran but a mask is empty or implausible (volume, outside the lung):
-                     record it and keep the mask; never rerun.
+        quality   -> the method ran but a mask is empty or implausible (volume, outside the lung,
+                     artery and vein sharing many voxels): record it and keep the mask; never rerun.
 Why:  the same "is this output usable?" check as Stage 1, before evaluation uses these masks.
       Like QC 2, it only READS the files as saved on disk; it never changes a mask and never
       stops the run.
@@ -133,6 +133,24 @@ def run_qc(out_dir: Path, case_dir: Path, ct: nib.Nifti1Image, mask_names: list[
     return {"files": rows, "lung_whole_ml": round(lung_ml, 2), "flags": flags, "passed": not flags,
             "technical_flags": typed[TECHNICAL], "quality_flags": typed[QUALITY],
             "needs_rerun": bool(typed[TECHNICAL])}
+
+
+def add_overlap_check(qc: dict, out_dir: Path, name_a: str, name_b: str, max_percent: float) -> None:
+    """Two masks that should not share voxels (artery, vein): record the overlap (mL, % of the smaller
+    mask) in qc["overlap"] and add a QUALITY flag above max_percent. Reads the masks as saved."""
+    a = np.asanyarray(nib.load(str(out_dir / f"{name_a}.nii.gz")).dataobj) > 0
+    b = np.asanyarray(nib.load(str(out_dir / f"{name_b}.nii.gz")).dataobj) > 0
+    voxel_ml = float(np.prod(nib.load(str(out_dir / f"{name_a}.nii.gz")).header.get_zooms()[:3])) / 1000.0
+    both = int((a & b).sum())
+    smaller = int(min(a.sum(), b.sum()))
+    pct = 100 * both / smaller if smaller else 0.0
+    qc["overlap"] = {"masks": [name_a, name_b], "voxels": both, "volume_ml": round(both * voxel_ml, 3),
+                     "percent_of_smaller_mask": round(pct, 3)}
+    if pct > max_percent:
+        msg = f"{name_a} and {name_b} share {both * voxel_ml:.1f} mL ({pct:.1f}% of the smaller mask, limit {max_percent}%)"
+        qc["flags"].append(msg)
+        qc["quality_flags"].append(msg)
+        qc["passed"] = False
 
 
 def save_qc(qc: dict, out_dir: Path) -> None:

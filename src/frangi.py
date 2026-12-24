@@ -72,13 +72,21 @@ class FrangiSettings:
     crop_margin_mm: float
     iso_spacing_mm: float | None
     slab_slices: int
+    variant: str | None = None   # optional name for a test run: output goes to frangi_<variant>/
 
     def as_record(self) -> dict:
         return asdict(self)
 
 
+def output_folder(st: FrangiSettings) -> str:
+    """Folder name inside the case folder: frangi/ or frangi_skimage/, plus _<variant> for a test run,
+    so a test run (e.g. another sigma list) never overwrites the default result."""
+    return OUTPUT_FOLDERS[st.mode] + (f"_{st.variant}" if st.variant else "")
+
+
 def settings_from_config(fcfg: dict, mode: str | None = None, threshold: float | None = None,
-                         airway_dilation_mm: float | None = None) -> FrangiSettings:
+                         airway_dilation_mm: float | None = None, sigmas_mm: list[float] | None = None,
+                         variant: str | None = None) -> FrangiSettings:
     """Build the settings for one mode from the "frangi" config block (CLI values override)."""
     mode = mode or fcfg["mode"]
     if mode not in MODES:
@@ -86,7 +94,7 @@ def settings_from_config(fcfg: dict, mode: str | None = None, threshold: float |
     return FrangiSettings(
         mode=mode,
         hu_window=tuple(fcfg["hu_window"]),
-        sigmas_mm=[float(s) for s in fcfg["sigmas_mm"]],
+        sigmas_mm=sorted(float(s) for s in (sigmas_mm or fcfg["sigmas_mm"])),
         alpha=float(fcfg["alpha"]), beta=float(fcfg["beta"]),
         gamma=fcfg["gamma"] if mode == "normalised" else fcfg.get("skimage_gamma"),
         threshold=float(threshold if threshold is not None else fcfg["threshold"][mode]),
@@ -94,6 +102,7 @@ def settings_from_config(fcfg: dict, mode: str | None = None, threshold: float |
         crop_margin_mm=float(fcfg["crop_margin_mm"]),
         iso_spacing_mm=fcfg.get("iso_spacing_mm"),
         slab_slices=int(fcfg["slab_slices"]),
+        variant=variant or None,
     )
 
 
