@@ -419,7 +419,11 @@ sbatch --export=ALL,CASE=107 scripts/slurm_av_seg.sh           # one case
 sbatch --array=0-100 scripts/slurm_av_seg.sh                    # all HiPaS cases (see --list)
 ```
 `scripts/run_av_seg.py` has the same options as `run_stage1.py`, plus `--repo-dir`, `--weights-dir`
-and `--no-red-cnn`. Edit the `TODO` lines of `slurm_av_seg.sh` like those of `slurm_stage1.sh`.
+and `--no-red-cnn`. `slurm_av_seg.sh` already holds the DICC settings of the Stage 1 job that was
+actually run (`~/fyp/jobs/stage1_hipas.sh`): partition `gpu-v100s`, `--gpus=1`, code in `~/fyp/code`,
+logs in `~/fyp/logs`, raw data and converted CTs under `/scr/user/chinming/fyp_data/`, and the Stage 1
+results folder `~/fyp/results/stage1_fullres_noroi` (Simple_AV_seg reads the lung mask there and writes
+`<case>/av/` next to it; another folder with `--export=ALL,RESULTS=...`).
 The job uses `~/envs/fyp`; for a separate env add it to the export, e.g.
 `sbatch --export=ALL,CASE=107,EQUIV=1,VENV=$HOME/envs/fyp-avseg scripts/slurm_av_seg.sh`.
 
