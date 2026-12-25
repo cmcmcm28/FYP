@@ -35,7 +35,7 @@ scripts/run_frangi.py
 
     1  src/stage1_inputs.py  Stage 1 done? lung + airway masks there? find the CT (see section 4)
     2  src/frangi.py         crop -> HU window -> isotropic -> vesselness -> back to the CT grid
-    3  src/frangi.py         binary mask: threshold, inside the lung, outside the dilated airway
+    3  src/frangi.py         binary mask: threshold, inside the lung, outside the airway exclusion zone
     4  src/qc_stage2.py      QC: technical (rerun) vs quality flags
     5  src/stage2_records.py frangi_done.json (written last), one row in results/frangi_summary.csv
 
@@ -142,20 +142,32 @@ for a typical crop.
 ### 3.6 From score to mask: lung, airway, threshold
 **What.** `frangi_vessels = vesselness ≥ threshold AND lung_whole AND NOT airway_excluded`.
 - `threshold` is PROVISIONAL (0.10), with one value per mode because the scores are scaled differently.
-- `airway_excluded` = the Stage 1 airway mask grown by `airway_dilation_mm` (PROVISIONAL 2 mm), as a
-  true distance in mm (a distance transform with the voxel spacing).
+- `airway_excluded` = the airway exclusion zone, set by `airway_exclusion` (PROVISIONAL, default
+  `model_wall`):
 
-**Why the airway dilation.** The airway mask covers the air inside the bronchi. The bronchial
-**wall** is a thin bright tube around it, which the filter cannot tell from a vessel. Removing a
-2 mm shell removes the wall; a vessel touching a bronchus loses at most that shell.
+| `airway_exclusion` | zone removed from the mask |
+|---|---|
+| `none` | nothing |
+| `dilate` | the Stage 1 airway mask grown by `airway_dilation_mm` (PROVISIONAL 2 mm), a true distance in mm |
+| `model_wall` (default) | the Stage 1 airway mask + TotalSegmentator's airway-wall mask (`candidate_av/totalseg_lung_airways_wall`), no dilation |
+
+**Why remove the airway wall.** The airway mask covers the air inside the bronchi. The bronchial
+**wall** is a thin bright tube around it, which the filter cannot tell from a vessel. A fixed shell
+(`dilate`) removes the wall, but also any vessel lying within that distance. After LEGACY was dropped,
+the airway mask (trachea + `lung_airways`) follows the bronchi much further out, and a 2 mm shell around
+it removed 17.7 % of the expert vessel volume on HiPaS 107 (5.7 % with the old airway). `model_wall`
+removes the wall the model actually drew instead: thick where the wall is thick, thin where it is thin.
+**The final mode will be chosen on the tuning cases, not on HiPaS 107 alone** (results in section 7).
 
 **Re-thresholding.** `vesselness.nii.gz` is saved **before** the lung and airway masking, so a new
-threshold or airway dilation needs no filtering (seconds):
+threshold or airway exclusion needs no filtering (seconds):
 ```powershell
 python scripts/run_frangi.py --dataset hipas --case 107 --rethreshold --threshold 0.15
-python scripts/run_frangi.py --dataset hipas --case 107 --rethreshold --airway-dilation-mm 3
+python scripts/run_frangi.py --dataset hipas --case 107 --rethreshold --airway-exclusion dilate --airway-dilation-mm 1
+python scripts/run_frangi.py --dataset hipas --case 107 --rethreshold --airway-exclusion model_wall
 ```
-The previous values are kept in `rethreshold_history` in `frangi_done.json`.
+`--airway-dilation-mm` alone implies `--airway-exclusion dilate`. The previous values (threshold,
+airway exclusion, dilation, volume) are kept in `rethreshold_history` in `frangi_done.json`.
 
 ---
 
@@ -183,7 +195,7 @@ results/<dataset>/<case_id>/
     frangi/                    mode normalised (default)
         vesselness.nii.gz      float32 0..1 on the CT grid; before lung/airway masking; 0 outside the crop
         frangi_vessels.nii.gz  binary mask: arteries + veins TOGETHER (never an artery mask)
-        airway_excluded.nii.gz the dilated airway region removed from the mask
+        airway_excluded.nii.gz the airway exclusion zone removed from the mask (airway_exclusion)
         qc.json, qc.csv        QC (technical vs quality flags)
         frangi.log             log for this case
         frangi_done.json       written last: settings, inputs, QC, software versions
@@ -193,7 +205,7 @@ results/logs/frangi_<time>.log one log per run; versions and settings at the top
 ```
 
 `frangi_done.json` records: `mode`, `gamma`, `sigmas_mm`, `hu_window`, `threshold`, `alpha`, `beta`,
-`airway_dilation_mm`; the crop, the isotropic grid and σ in voxels (`processing`); the CT path and
+`airway_exclusion`, `airway_dilation_mm` (null unless `dilate`); the crop, the isotropic grid and σ in voxels (`processing`); the CT path and
 how it was found; the Stage 1 settings (device, fast, use_roi_subset, TotalSegmentator version);
 volume, % of lung, number of pieces; the QC flags; software versions.
 
@@ -221,7 +233,7 @@ python scripts/run_frangi.py --dataset hipas                      # all done-by-
 ```
 Same options as `run_stage1.py` (`--config`, `--raw-root`, `--results-root`, `--converted-root`,
 `--dataset`, `--ct-dir`, `--case`, `--case-index`, `--overwrite`, `--list`), plus `--mode`,
-`--rethreshold`, `--threshold`, `--airway-dilation-mm`, and for test runs `--sigmas-mm` with
+`--rethreshold`, `--threshold`, `--airway-exclusion`, `--airway-dilation-mm`, and for test runs `--sigmas-mm` with
 `--variant NAME` (output in `frangi_<NAME>/`, so the default result is never overwritten; `--sigmas-mm`
 without `--variant` is refused). A case whose Stage 1 is not done fails with a clear message and the
 batch carries on.
@@ -255,8 +267,8 @@ The cubic crop was 271 × 378 × 419 voxels (42.9 M). The stored DICC CT path di
 laptop and `data_converted/hipas/107` did not exist yet, so the first run rebuilt the CT with
 `prepare_case` (shape and affine matched); the second run found it through `path_map`.
 
-**Agreement with TotalSegmentator `vessels_combined`** (89.9 mL inside the lung and outside the
-airway exclusion). This is agreement with another method, **not accuracy** (that needs the expert labels):
+**Agreement with TotalSegmentator `vessels_combined`** (the old `lung_vessels_LEGACY` mask, since
+dropped; 89.9 mL inside the lung and outside the airway exclusion). This is agreement with another method, **not accuracy** (that needs the expert labels):
 
 | | normalised | skimage |
 |---|---|---|
@@ -284,13 +296,29 @@ radius ≥ 2 mm, 60.5 mL narrow).
 |---|---|---|---|---|---|---|---|
 | normalised (`frangi/`) | 101.2 | 0.54 | 0.61 | 0.57 | 0.51 | 0.56 | 0.59 |
 | plain skimage (`frangi_skimage/`) | 35.6 | 0.19 | 0.63 | 0.30 | 0.12 | 0.26 | 0.30 |
-| TotalSegmentator `vessels_combined` (reference) | 92.8 | 0.47 | 0.58 | 0.52 | 0.42 | 0.51 | 0.52 |
+
+These two rows used the old Stage 1 airway mask (trachea + LEGACY bronchi) with a 2 mm dilation.
+**After LEGACY was dropped** (Stage 1 rebuilt with `rebuild_stage1_masks.py` into `results_lungvessels/`,
+25 Dec 2026; airway = trachea + `lung_airways`, 53.3 mL instead of 34.0 mL), with the new default
+`airway_exclusion: model_wall`:
+
+| | mask (mL) | recall | precision | Dice | recall wide (r ≥ 2 mm) | recall narrow | recall BV5-sized (r < 1.26 mm) |
+|---|---|---|---|---|---|---|---|
+| normalised (`frangi/`) | 100.6 | 0.54 | 0.62 | 0.58 | 0.51 | 0.57 | 0.60 |
+| plain skimage (`frangi_skimage/`) | 36.1 | 0.20 | 0.64 | 0.30 | 0.12 | 0.27 | 0.31 |
+| TotalSegmentator `lung_vessels` arteries + veins, inside the lung (reference) | 176.8 | 0.80 | 0.52 | 0.63 | 0.77 | 0.83 | 0.89 |
+
+The reference row is now the `lung_vessels` model (scored inside the lung mask only). *Dropped LEGACY
+model, for the record:* 92.8 mL, recall 0.47, precision 0.58, Dice 0.52 (wide 0.42, narrow 0.51, BV5
+0.52). It found less than half of the expert vessel volume and none of the central vessels, which is
+why it was dropped. The newer model finds 80 % but draws vessels wider than the experts (precision 0.52).
 
 BV5-sized = cross-section < 5 mm², i.e. radius < √(5/π) = 1.26 mm: 18.8 mL (16 %) of the in-lung expert
 vessels. Below ~1.5 mm the radius estimate reads up to 0.4 mm too large, so some true BV5 vessels are
 counted as wider; the BV5 column covers the thinnest part of that class.
 
-5.7 % of the expert vessels lie in the airway exclusion zone, so Frangi recall cannot exceed 0.94.
+With the old airway mask, 5.7 % of the expert vessels lay in the airway exclusion zone, so Frangi recall
+could not exceed 0.94 (with the new airway and `model_wall`: 7.9 %, cap 0.92).
 Why recall is only about 0.5: the misses are mostly at the **vessel edges**, not whole vessels. 63 % of the
 expert voxels lie within 1 mm of the label's edge. The normalised mask covers 77 % of the interior but
 40 % of that edge band, and it touches (within 1 voxel) **99 % of the wide and 97 % of the narrow expert
@@ -300,7 +328,7 @@ boundary; the threshold changes that boundary (to be tuned). Radius = distance f
 centreline to the label edge (bias about +0.1 mm at 2 mm, checked on synthetic tubes).
 
 **Expert vessels inside the airway exclusion zone** (`frangi_vs_gt_airway_exclusion.csv`; the Frangi mask
-never contains these voxels, so this caps its recall):
+never contains these voxels, so this caps its recall). Old airway mask (trachea + LEGACY bronchi):
 
 | airway dilation | zone in the lung | expert vessels in it | % of expert | % of wide | % of BV5-sized |
 |---|---|---|---|---|---|
@@ -310,7 +338,38 @@ never contains these voxels, so this caps its recall):
 | 3 mm | 80.1 mL | 12.37 mL | 10.7 % | 12.7 % | 6.8 % |
 
 Wide vessels lose more than small ones because the large arteries run right next to the bronchi.
-Whether 1 or 2 mm is better depends on how many airway-wall voxels each lets in; to be tuned.
+
+New airway mask (trachea + `lung_airways`, after LEGACY was dropped):
+
+| exclusion | zone in the lung | expert vessels in it | % of expert | % of wide | % of BV5-sized |
+|---|---|---|---|---|---|
+| dilate 0 mm (lumen only) | 19.5 mL | 2.33 mL | 2.0 % | 2.5 % | 1.1 % |
+| dilate 1 mm | 48.5 mL | 8.16 mL | 7.1 % | 7.6 % | 4.8 % |
+| dilate 2 mm | 102.9 mL | 20.40 mL | **17.7 %** | 17.1 % | 13.9 % |
+| dilate 3 mm | 186.7 mL | 37.43 mL | 32.5 % | 30.9 % | 26.0 % |
+| **model_wall** (lumen + model's wall) | 79.4 mL | 9.10 mL | 7.9 % | 9.0 % | 4.8 % |
+
+The new airway mask reaches much further into the lung (19.5 mL inside it vs 4.2 mL), so the same 2 mm
+shell now covers 103 mL of lung and 17.7 % of the expert vessels. Even the lumen alone overlaps 2.0 % of
+the expert vessels: where the model's airway and the experts' vessels disagree by a voxel or two.
+
+**Frangi with each airway exclusion mode** (same saved vesselness map and threshold 0.10, re-masked with
+the pipeline's own functions; `frangi_vs_gt_exclusion_modes.csv`):
+
+| normalised mode | mask (mL) | recall | precision | Dice | in exclusion zone |
+|---|---|---|---|---|---|
+| none | 105.4 | 0.56 | 0.62 | 0.59 | 0 % |
+| dilate 1 mm | 100.5 | 0.54 | 0.62 | 0.57 | 7.1 % |
+| dilate 2 mm (old default) | 90.8 | 0.47 | 0.60 | 0.52 | 17.7 % |
+| **model_wall (new default, PROVISIONAL)** | 100.6 | 0.54 | 0.62 | 0.58 | 7.9 % |
+
+(skimage mode: Dice 0.31 / 0.30 / 0.27 / 0.30 in the same order.) The predicted values for `model_wall`
+(100.6 mL, recall 0.54, precision 0.62, Dice 0.58) were met exactly. On this case `none` scores highest:
+removing the wall barely raises precision (0.617 → 0.622) but loses true vessel voxels next to the
+bronchi, so the wall is not a large source of false positives on 107. One unenhanced case cannot settle
+this. **The final mode is chosen on the tuning cases, not on HiPaS 107 alone.**
+The vesselness map is voxel-identical to the 20 Dec run (only the airway mask changed). Run time of the
+new normalised run: 469 s (784 s on 20 Dec); the code did not change, so this is probably laptop load (a guess).
 
 **Extra smallest scale σ = 0.5 mm: tested and dropped.** On 107 it took 1171 s instead of 784 s for
 +0.24 mL (101.24 → 101.48 mL; 75 new pieces, 0.04 mL in total), with no change in recall, precision or

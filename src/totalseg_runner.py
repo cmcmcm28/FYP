@@ -1,7 +1,7 @@
 """Step 3+4 - Run TotalSegmentator (anatomy and lung vessels) on one CT.
 
 What: runs the "total" task (lobes, trachea, heart, aorta, pulmonary vein, SVC) and the
-      lung-vessel tasks (lung_vessels_LEGACY, lung_vessels) and keeps their raw output.
+      lung-vessel task (lung_vessels; the older lung_vessels_LEGACY is no longer used) and keeps their raw output.
 Why:  TotalSegmentator is the pre-trained segmentation model that produces the anatomy this project
       starts from. This thin wrapper around its Python API
         * validates class names against the INSTALLED version (they change between releases),
@@ -22,7 +22,7 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 # Tasks whose model has no low-resolution variant: --fast is ignored for them.
-NO_FAST_TASKS = {"lung_vessels", "lung_vessels_LEGACY"}
+NO_FAST_TASKS = {"lung_vessels"}
 
 
 def software_versions() -> dict:

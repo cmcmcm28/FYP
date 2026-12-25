@@ -4,14 +4,20 @@ What: for one case, compares each Frangi result folder (frangi/, frangi_skimage/
       with the expert label gt_artery OR gt_vein, counted only inside the Stage 1 lung mask.
       Reports recall, precision and Dice, and recall separately for wide (radius >= --wide-mm,
       default 2 mm) and narrow vessels, and for BV5-sized vessels (radius < --bv5-mm, default
-      1.26 mm = cross-section < 5 mm^2). TotalSegmentator's vessels_combined (Stage 1) is added as
-      a reference row. Also: how much expert vessel volume falls in the airway exclusion zone for
-      airway dilations of 0, 1, 2 and 3 mm (the Frangi mask can never contain those voxels).
+      1.26 mm = cross-section < 5 mm^2). TotalSegmentator's lung_vessels model (arteries + veins,
+      candidate_av/, inside the lung mask) is added as a reference row. Also:
+        * how much expert vessel volume falls in the airway exclusion zone for airway dilations of
+          0, 1, 2 and 3 mm and for model_wall (the Frangi mask can never contain those voxels);
+        * each Frangi folder's saved vesselness map re-masked with every airway_exclusion mode
+          (none, dilate 1 mm, dilate 2 mm, model_wall) at that folder's threshold, using the
+          pipeline's own functions (frangi.exclusion_zone, frangi.binary_mask).
 Why:  a first look at how much of the expert vessel tree each Frangi setting finds, and whether
       it misses thin or thick vessels. NOT the Tier 1 evaluation (one case, provisional settings).
-In:   results/<ds>/<case>/{masks/lung_whole, masks/airway, frangi*/frangi_vessels, frangi*/airway_excluded}.nii.gz
+In:   results/<ds>/<case>/{masks/lung_whole, masks/airway, frangi*/frangi_vessels, frangi*/airway_excluded,
+      frangi*/vesselness}.nii.gz, frangi*/frangi_done.json, candidate_av/totalseg_lung_{arteries,veins,airways_wall}
       data_converted/<ds>/<case>/gt_{artery,vein}.nii.gz (same grid as the CT; checked below)
-Out:  tables on screen, results/<ds>/<case>/frangi_vs_gt.csv and frangi_vs_gt_airway_exclusion.csv
+Out:  tables on screen, results/<ds>/<case>/frangi_vs_gt.csv, frangi_vs_gt_airway_exclusion.csv and
+      frangi_vs_gt_exclusion_modes.csv
 
 Definitions
   ref       = (gt_artery | gt_vein) & lung
@@ -41,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import sys
 from pathlib import Path
 
@@ -50,9 +57,24 @@ from scipy import ndimage
 from skimage.morphology import skeletonize
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from src.frangi import airway_exclusion
+from src.frangi import airway_exclusion, binary_mask, exclusion_zone
 
 AIRWAY_DILATIONS_MM = (0.0, 1.0, 2.0, 3.0)
+# (airway_exclusion mode, dilation) pairs compared on the saved vesselness maps
+EXCLUSION_VARIANTS = (("none", None), ("dilate", 1.0), ("dilate", 2.0), ("model_wall", None))
+COLS = ["mask_ml", "recall", "precision", "dice", "recall_wide", "recall_narrow", "recall_bv5", "in_exclusion"]
+
+
+def print_and_save(rows: list[dict], first: str, path: Path) -> None:
+    print(f"\n{first:48} " + " ".join(f"{c:>13}" for c in COLS))
+    for r in rows:
+        print(f"{r[first]:48} " + " ".join(f"{r[c]:13.3f}" for c in COLS))
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=[first, *COLS])
+        w.writeheader()
+        for r in rows:
+            w.writerow({k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()})
+    print(f"saved {path}")
 
 
 def load(path: Path, ref: nib.Nifti1Image | None = None) -> tuple[np.ndarray, nib.Nifti1Image]:
@@ -134,48 +156,65 @@ def main() -> None:
         mask, _ = load(folder / "frangi_vessels.nii.gz", lung_img)
         excl, _ = load(folder / "airway_excluded.nii.gz", lung_img)
         rows.append({"result": folder.name, **scores(mask[box], gt, lung, ref, wide, bv5, excl[box], voxel_ml)})
-    ts = args.case_dir / "masks" / "vessels_combined.nii.gz"
-    if ts.exists():
-        mask, _ = load(ts, lung_img)
-        rows.append({"result": "totalseg vessels_combined (Stage 1, reference)",
-                     **scores(mask[box], gt, lung, ref, wide, bv5, None, voxel_ml)})
+    # Reference: TotalSegmentator lung_vessels model, arteries + veins (scores() counts it inside the lung only)
+    cand = args.case_dir / "candidate_av"
+    if (cand / "totalseg_lung_arteries.nii.gz").exists() and (cand / "totalseg_lung_veins.nii.gz").exists():
+        ts_art, _ = load(cand / "totalseg_lung_arteries.nii.gz", lung_img)
+        ts_vein, _ = load(cand / "totalseg_lung_veins.nii.gz", lung_img)
+        rows.append({"result": "totalseg lung_vessels art+vein (in lung)",
+                     **scores((ts_art | ts_vein)[box], gt, lung, ref, wide, bv5, None, voxel_ml)})
+        del ts_art, ts_vein
+    print_and_save(rows, "result", args.case_dir / "frangi_vs_gt.csv")
 
-    cols = ["mask_ml", "recall", "precision", "dice", "recall_wide", "recall_narrow", "recall_bv5", "in_exclusion"]
-    print(f"\n{'result':48} " + " ".join(f"{c:>13}" for c in cols))
-    for r in rows:
-        print(f"{r['result']:48} " + " ".join(f"{r[c]:13.3f}" for c in cols))
+    airway_path = args.case_dir / "masks" / "airway.nii.gz"
+    wall_path = cand / "totalseg_lung_airways_wall.nii.gz"
+    if not airway_path.exists():
+        return
+    airway, _ = load(airway_path, lung_img)
+    wall = load(wall_path, lung_img)[0] if wall_path.exists() else None
 
-    out = args.case_dir / "frangi_vs_gt.csv"
-    with open(out, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["result", *cols])
-        w.writeheader()
-        for r in rows:
-            w.writerow({k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()})
-    print(f"\nsaved {out}")
+    # Each Frangi folder's vesselness map, re-masked with every airway_exclusion mode at its own threshold
+    rows_m = []
+    for folder in sorted(p for p in args.case_dir.glob("frangi*")
+                         if (p / "vesselness.nii.gz").exists() and (p / "frangi_done.json").exists()):
+        thr = json.loads((folder / "frangi_done.json").read_text())["threshold"]
+        v = np.asanyarray(nib.load(str(folder / "vesselness.nii.gz")).dataobj).astype(np.float32)
+        for mode, d in EXCLUSION_VARIANTS:
+            if mode == "model_wall" and wall is None:
+                continue
+            ex = exclusion_zone(mode, airway, spacing, d, wall)
+            # same as the pipeline, but on the box only (the lung, and so the mask, lie inside it)
+            mask = binary_mask(v[box], lung, ex[box], thr)
+            name = f"{folder.name}: {mode}" + (f" {d:g} mm" if d is not None else "")
+            rows_m.append({"result": name, **scores(mask, gt, lung, ref, wide, bv5, ex[box], voxel_ml)})
+        del v
+    if rows_m:
+        print_and_save(rows_m, "result", args.case_dir / "frangi_vs_gt_exclusion_modes.csv")
 
     # Expert vessels inside the airway exclusion zone, per airway dilation (0 = the airway lumen itself)
-    airway_path = args.case_dir / "masks" / "airway.nii.gz"
-    if airway_path.exists():
-        airway, _ = load(airway_path, lung_img)
-        rows_ex = []
-        for d in AIRWAY_DILATIONS_MM:
-            ex = airway_exclusion(airway, spacing, d)[box]
-            rows_ex.append({"airway_dilation_mm": d, "zone_ml_in_lung": round((ex & lung).sum() * voxel_ml, 2),
-                            "expert_ml_in_zone": round((ref & ex).sum() * voxel_ml, 2),
-                            "percent_of_expert": round(100 * (ref & ex).sum() / ref.sum(), 2),
-                            "percent_of_wide": round(100 * (wide & ex).sum() / max(wide.sum(), 1), 2),
-                            "percent_of_bv5": round(100 * (bv5 & ex).sum() / max(bv5.sum(), 1), 2)})
-        print("\nexpert vessels (in the lung) inside the airway exclusion zone:")
-        print(f"{'dilation_mm':>11} {'zone_mL':>8} {'expert_mL':>9} {'%expert':>8} {'%wide':>6} {'%BV5':>6}")
-        for r in rows_ex:
-            print(f"{r['airway_dilation_mm']:11.0f} {r['zone_ml_in_lung']:8.2f} {r['expert_ml_in_zone']:9.2f} "
-                  f"{r['percent_of_expert']:8.2f} {r['percent_of_wide']:6.2f} {r['percent_of_bv5']:6.2f}")
-        out2 = args.case_dir / "frangi_vs_gt_airway_exclusion.csv"
-        with open(out2, "w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=list(rows_ex[0]))
-            w.writeheader()
-            w.writerows(rows_ex)
-        print(f"saved {out2}")
+    # and for model_wall (airway lumen + the model's airway-wall mask)
+    zones = [(f"dilate {d:g} mm", airway_exclusion(airway, spacing, d)) for d in AIRWAY_DILATIONS_MM]
+    if wall is not None:
+        zones.append(("model_wall", airway | wall))
+    rows_ex = []
+    for name, zone in zones:
+        ex = zone[box]
+        rows_ex.append({"exclusion": name, "zone_ml_in_lung": round((ex & lung).sum() * voxel_ml, 2),
+                        "expert_ml_in_zone": round((ref & ex).sum() * voxel_ml, 2),
+                        "percent_of_expert": round(100 * (ref & ex).sum() / ref.sum(), 2),
+                        "percent_of_wide": round(100 * (wide & ex).sum() / max(wide.sum(), 1), 2),
+                        "percent_of_bv5": round(100 * (bv5 & ex).sum() / max(bv5.sum(), 1), 2)})
+    print("\nexpert vessels (in the lung) inside the airway exclusion zone:")
+    print(f"{'exclusion':>12} {'zone_mL':>8} {'expert_mL':>9} {'%expert':>8} {'%wide':>6} {'%BV5':>6}")
+    for r in rows_ex:
+        print(f"{r['exclusion']:>12} {r['zone_ml_in_lung']:8.2f} {r['expert_ml_in_zone']:9.2f} "
+              f"{r['percent_of_expert']:8.2f} {r['percent_of_wide']:6.2f} {r['percent_of_bv5']:6.2f}")
+    out2 = args.case_dir / "frangi_vs_gt_airway_exclusion.csv"
+    with open(out2, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows_ex[0]))
+        w.writeheader()
+        w.writerows(rows_ex)
+    print(f"saved {out2}")
 
 
 if __name__ == "__main__":

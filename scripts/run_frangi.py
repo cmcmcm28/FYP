@@ -4,7 +4,8 @@ Read this file top to bottom: main() is the batch (config -> cases -> loop) and 
 is the list of steps for one case. Each step lives in src/:
     1 stage1_inputs.py  Stage 1 done? lung/airway masks there? find the CT (path_map / rebuild)
     2 frangi.py         crop, HU window, isotropic resampling, vesselness, back to the CT grid
-    3 frangi.py         binary mask: threshold, inside the lung, outside the dilated airway
+    3 frangi.py         binary mask: threshold, inside the lung, outside the airway exclusion zone
+                        (airway_exclusion: none | dilate | model_wall, see configs/default.yaml)
     4 qc_stage2.py      QC: technical (rerun) vs quality flags. Never stops the run, never edits a mask.
     5 stage2_records.py frangi_done.json (written last), results/frangi_summary.csv
 Runs on the CPU. Settings: "frangi" block of the config (PROVISIONAL values marked there).
@@ -16,8 +17,9 @@ Examples (run from the project root, with the venv active):
     python scripts/run_frangi.py --dataset hipas --case 107 --mode skimage
     # both modes
     python scripts/run_frangi.py --dataset hipas --case 107 --mode both
-    # new threshold / airway dilation from the saved vesselness map (seconds, no filtering)
+    # new threshold / airway exclusion from the saved vesselness map (seconds, no filtering)
     python scripts/run_frangi.py --dataset hipas --case 107 --rethreshold --threshold 0.15
+    python scripts/run_frangi.py --dataset hipas --case 107 --rethreshold --airway-exclusion dilate --airway-dilation-mm 1
     # test run with another sigma list, kept apart -> results/hipas/107/frangi_smallsigma/
     python scripts/run_frangi.py --dataset hipas --case 107 --sigmas-mm 0.5 0.75 1.25 2 3 4 --variant smallsigma
     # whole dataset; finished cases are skipped, so re-running resumes a crashed batch
@@ -44,7 +46,7 @@ log = logging.getLogger("run_frangi")
 DONE_NAME = "frangi_done.json"
 SUMMARY_CSV = "frangi_summary.csv"
 CSV_COLUMNS = ["time", "dataset", "case_id", "status", "mode", "variant", "seconds", "threshold", "gamma",
-               "airway_dilation_mm", "vessels_ml", "percent_of_lung", "n_components", "qc_passed",
+               "airway_exclusion", "airway_dilation_mm", "vessels_ml", "percent_of_lung", "n_components", "qc_passed",
                "qc_needs_rerun", "qc_technical_flags", "qc_quality_flags", "ct_found_by", "error"]
 LIST_COLUMNS = ("qc_technical_flags", "qc_quality_flags")
 MASK_NAME, MAP_NAME, EXCLUDED_NAME = "frangi_vessels", "vesselness", "airway_excluded"
@@ -64,7 +66,10 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--rethreshold", action="store_true",
                     help="rebuild the binary mask from the saved vesselness map (no filtering)")
     ap.add_argument("--threshold", type=float, help="override frangi.threshold for the chosen mode")
-    ap.add_argument("--airway-dilation-mm", type=float, help="override frangi.airway_dilation_mm")
+    ap.add_argument("--airway-exclusion", choices=frangi.AIRWAY_EXCLUSION_MODES,
+                    help="override frangi.airway_exclusion (none | dilate | model_wall)")
+    ap.add_argument("--airway-dilation-mm", type=float,
+                    help="override frangi.airway_dilation_mm (only used with airway_exclusion = dilate)")
     ap.add_argument("--sigmas-mm", type=float, nargs="+", help="override frangi.sigmas_mm (use with --variant)")
     ap.add_argument("--variant", help="name of a test run: output goes to frangi_<variant>/ (or "
                                       "frangi_skimage_<variant>/) so the default result is not overwritten")
@@ -81,8 +86,10 @@ def make_mask_and_qc(cfg: dict, inp: stage1_inputs.Stage1Inputs, out_dir: Path, 
     """Steps 3 + 4: binary mask (threshold, lung, airway exclusion), saved; then QC on the saved files."""
     spacing = np.asarray(inp.ct.header.get_zooms()[:3], float)
     lung = stage1_inputs.load_mask(inp.case_dir, "lung_whole", inp.ct)
-    excluded = frangi.airway_exclusion(stage1_inputs.load_mask(inp.case_dir, "airway", inp.ct), spacing,
-                                       st.airway_dilation_mm)
+    wall = (stage1_inputs.load_mask(inp.case_dir, frangi.WALL_MASK, inp.ct)
+            if st.airway_exclusion == "model_wall" else None)
+    excluded = frangi.exclusion_zone(st.airway_exclusion, stage1_inputs.load_mask(inp.case_dir, "airway", inp.ct),
+                                     spacing, st.airway_dilation_mm, wall)
     io.save_mask_like(excluded, inp.ct, out_dir / f"{EXCLUDED_NAME}.nii.gz")
     io.save_mask_like(frangi.binary_mask(vesselness, lung, excluded, st.threshold), inp.ct,
                       out_dir / f"{MASK_NAME}.nii.gz")
@@ -103,7 +110,8 @@ def case_record(case: prepare.Case, inp: stage1_inputs.Stage1Inputs, st: frangi.
         # The settings that define the mask (also the ones to freeze together after tuning).
         "mode": st.mode, "variant": st.variant, "gamma": st.gamma, "sigmas_mm": st.sigmas_mm, "hu_window": list(st.hu_window),
         "threshold": st.threshold, "alpha": st.alpha, "beta": st.beta,
-        "airway_dilation_mm": st.airway_dilation_mm, "settings": st.as_record(), "processing": processing,
+        "airway_exclusion": st.airway_exclusion, "airway_dilation_mm": st.airway_dilation_mm,
+        "settings": st.as_record(), "processing": processing,
         "ct_nifti": str(inp.ct_path), "ct_found_by": inp.ct_found_by,
         "stage1": {"device": s1.get("device"), "fast": s1.get("fast"), "use_roi_subset": s1.get("use_roi_subset"),
                    "TotalSegmentator": (s1.get("versions") or {}).get("TotalSegmentator")},
@@ -135,7 +143,7 @@ def process_case(cfg: dict, case: prepare.Case, st: frangi.FrangiSettings, overw
                  st.mode, st.gamma, st.threshold)
 
         # 1. Stage 1 inputs: done marker, masks, CT on the Stage 1 grid
-        inp = stage1_inputs.load_stage1_inputs(cfg, case, case_dir, ["lung_whole", "airway"])
+        inp = stage1_inputs.load_stage1_inputs(cfg, case, case_dir, required_masks(st))
         spacing = np.asarray(inp.ct.header.get_zooms()[:3], float)
         ct = np.asanyarray(inp.ct.dataobj)  # HU, as stored (int16 for HiPaS)
 
@@ -159,8 +167,14 @@ def process_case(cfg: dict, case: prepare.Case, st: frangi.FrangiSettings, overw
         return record
 
 
+def required_masks(st: frangi.FrangiSettings) -> list[str]:
+    """Stage 1 masks this run reads (the airway-wall mask only for airway_exclusion = model_wall)."""
+    return ["lung_whole", "airway"] + ([frangi.WALL_MASK] if st.airway_exclusion == "model_wall" else [])
+
+
 def rethreshold_case(cfg: dict, case: prepare.Case, st: frangi.FrangiSettings) -> dict:
-    """New binary mask from the saved vesselness map with st.threshold / st.airway_dilation_mm.
+    """New binary mask from the saved vesselness map with st.threshold / st.airway_exclusion
+    (/ st.airway_dilation_mm).
     The filter is not run again; the previous threshold is kept in rethreshold_history."""
     case_dir = summary.case_dir_for(cfg, case)
     out_dir = case_dir / frangi.output_folder(st)
@@ -177,14 +191,17 @@ def rethreshold_case(cfg: dict, case: prepare.Case, st: frangi.FrangiSettings) -
         setattr(st, key, tuple(old[key]) if key == "hu_window" else old[key])
     with summary.case_log(out_dir, "frangi"):
         t0 = time.time()
-        log.info("[%s/%s] frangi %s re-threshold: threshold %s -> %s, airway dilation %s -> %s mm", case.dataset,
-                 case.case_id, st.mode, old["threshold"], st.threshold, old["airway_dilation_mm"], st.airway_dilation_mm)
-        inp = stage1_inputs.load_stage1_inputs(cfg, case, case_dir, ["lung_whole", "airway"])
+        # Records written before airway_exclusion existed always used a dilation.
+        old_exclusion = old.get("airway_exclusion", "dilate")
+        log.info("[%s/%s] frangi %s re-threshold: threshold %s -> %s, airway exclusion %s (%s mm) -> %s (%s mm)",
+                 case.dataset, case.case_id, st.mode, old["threshold"], st.threshold, old_exclusion,
+                 old["airway_dilation_mm"], st.airway_exclusion, st.airway_dilation_mm)
+        inp = stage1_inputs.load_stage1_inputs(cfg, case, case_dir, required_masks(st))
         vesselness = np.asanyarray(io.load_nifti(out_dir / f"{MAP_NAME}.nii.gz").dataobj).astype(np.float32)
         qc = make_mask_and_qc(cfg, inp, out_dir, vesselness, st)
         history = old.get("rethreshold_history", []) + [{
             "time": time.strftime("%Y-%m-%d %H:%M:%S"), "previous_threshold": old["threshold"],
-            "previous_airway_dilation_mm": old["airway_dilation_mm"], "previous_vessels_ml": old["vessels_ml"]}]
+            "previous_airway_exclusion": old_exclusion, "previous_airway_dilation_mm": old["airway_dilation_mm"], "previous_vessels_ml": old["vessels_ml"]}]
         record = case_record(case, inp, st, qc, old["seconds"], old["processing"], out_dir, history)
         record["status"] = "rethresholded"
         stage2_records.write_done(out_dir, DONE_NAME, record)
@@ -198,6 +215,11 @@ def main() -> None:
     if args.sigmas_mm and not args.variant:
         sys.exit("--sigmas-mm needs --variant NAME, so a test sigma list never overwrites the default result")
     cfg = apply_overrides(load_config(args.config), args.raw_root, args.results_root, args.converted_root)
+    if args.airway_dilation_mm is not None:
+        # A dilation only means something in dilate mode: imply it, refuse a contradiction.
+        if args.airway_exclusion not in (None, "dilate"):
+            sys.exit(f"--airway-dilation-mm is only used with --airway-exclusion dilate, not {args.airway_exclusion}")
+        args.airway_exclusion = "dilate"
     if args.ct_dir:
         cfg["datasets"]["hipas"]["layout"]["ct_dir"] = args.ct_dir
     cases = prepare.select_cases(cfg, args.dataset, args.case, args.case_index)
@@ -221,7 +243,7 @@ def main() -> None:
     for mode in modes:
         def settings():
             return frangi.settings_from_config(cfg["frangi"], mode, args.threshold, args.airway_dilation_mm,
-                                               args.sigmas_mm, args.variant)
+                                               args.sigmas_mm, args.variant, args.airway_exclusion)
         st_template = settings()
         log.info("frangi settings (%s): %s", mode, json.dumps(st_template.as_record()))
         for case in cases:

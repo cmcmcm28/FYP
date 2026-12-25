@@ -28,7 +28,9 @@ SUMMARY_COLUMNS = ["time", "dataset", "case_id", "status", "seconds", "device", 
                    # added with QC 1 / QC 2 flag types (appended so existing columns keep their position)
                    "qc1_passed", "qc1_flags", "qc2_needs_rerun", "qc2_technical_flags", "qc2_quality_flags",
                    # added with totalseg.use_roi_subset (appended for the same reason)
-                   "use_roi_subset"]
+                   "use_roi_subset",
+                   # added when lung_vessels_LEGACY was dropped: vessels_combined volume inside lung_whole
+                   "vessels_combined_in_lung_ml"]
 LIST_COLUMNS = ["qc2_flags", "qc1_flags", "qc2_technical_flags", "qc2_quality_flags"]  # joined with "; " in the CSV
 # Older summary CSVs used "qc_" for the QC 2 columns; they are renamed when the header is upgraded.
 OLD_COLUMN_NAMES = {"qc_passed": "qc2_passed", "qc_flags": "qc2_flags", "qc_needs_rerun": "qc2_needs_rerun",
@@ -120,6 +122,7 @@ def write_case_summary(case: Case, case_dir: Path, device: str, fast: bool, seco
         "qc2_technical_flags": qc2["technical_flags"], "qc2_quality_flags": qc2["quality_flags"],
         "lung_whole_ml": _mask_volume(qc2, "lung_whole"),
         "vessels_combined_ml": _mask_volume(qc2, "vessels_combined"),
+        "vessels_combined_in_lung_ml": qc2.get("vessel_volume_in_lung_ml", {}).get("vessels_combined"),
         "masks": written, "versions": totalseg_runner.software_versions(),
     }
     (case_dir / "stage1_done.json").write_text(json.dumps(summary, indent=2))

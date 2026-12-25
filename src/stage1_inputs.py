@@ -95,9 +95,9 @@ def load_stage1_inputs(cfg: dict, case: prepare.Case, case_dir: Path, required_m
                              f"run scripts/run_stage1.py first")
     if not meta_path.exists():
         raise Stage1NotReady(f"{meta_path} missing")
-    missing = [m for m in required_masks if not (case_dir / "masks" / f"{m}.nii.gz").exists()]
+    missing = [m for m in required_masks if not mask_path(case_dir, m).exists()]
     if missing:
-        raise Stage1NotReady(f"Stage 1 masks missing in {case_dir / 'masks'}: {missing}")
+        raise Stage1NotReady(f"Stage 1 masks missing in {case_dir}: {missing}")
 
     meta = json.loads(meta_path.read_text())
     ct_path, found_by = resolve_ct(cfg, case, meta)
@@ -110,9 +110,15 @@ def load_stage1_inputs(cfg: dict, case: prepare.Case, case_dir: Path, required_m
     return Stage1Inputs(case_dir, meta, json.loads(done_path.read_text()), ct, ct_path, found_by)
 
 
+def mask_path(case_dir: Path, name: str) -> Path:
+    """masks/<name>.nii.gz, or <folder>/<file>.nii.gz when name has a folder (e.g. "candidate_av/...")."""
+    return case_dir / (f"{name}.nii.gz" if "/" in name else f"masks/{name}.nii.gz")
+
+
 def load_mask(case_dir: Path, name: str, ct: nib.Nifti1Image) -> np.ndarray:
-    """Load masks/<name>.nii.gz as a boolean array, checking it is on the CT grid."""
-    img = nib.load(str(case_dir / "masks" / f"{name}.nii.gz"))
+    """Load masks/<name>.nii.gz (or <folder>/<file>.nii.gz, see mask_path) as a boolean array,
+    checking it is on the CT grid."""
+    img = nib.load(str(mask_path(case_dir, name)))
     if img.shape[:3] != ct.shape[:3] or not np.allclose(img.affine, ct.affine, atol=1e-5):
         raise ValueError(f"masks/{name}.nii.gz is not on the CT grid")
     return np.asanyarray(img.dataobj) > 0

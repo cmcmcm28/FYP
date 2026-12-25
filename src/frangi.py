@@ -10,7 +10,8 @@ What: highlights bright tube-shaped structures in the CT (the Frangi "vesselness
         3. resample the crop to equal (isotropic) voxel spacing       -> skimage assumes cubic voxels
         4. vesselness at several scales sigma (set in mm in config)   -> one scale per vessel size
         5. resample the vesselness back onto the CT grid (linear)
-        6. binary mask = vesselness >= threshold AND lung AND NOT (airway dilated by a few mm)
+        6. binary mask = vesselness >= threshold AND lung AND NOT airway exclusion zone
+           (airway_exclusion: none | dilate = airway + X mm | model_wall = airway + model's wall mask)
       The result contains arteries AND veins together; it is never an artery mask.
 Why:  a transparent, training-free reference to compare the deep-learning methods against.
       Two details of skimage.filters.frangi (0.25.2) matter, see docs/stage2_code_guide.md:
@@ -32,11 +33,12 @@ Memory: a 512 x 512 x 300 CT at 5 scales would need tens of GB as float64. Here:
       only on its neighbourhood, so slabs give the same result as filtering the whole crop (checked
       in tests/test_frangi.py). skimage mode cannot use slabs (its automatic gamma depends on the
       whole image) and needs ~5-7 GB for a typical crop.
-In:   the CT (HU); masks/lung_whole and masks/airway from Stage 1; the "frangi" config block.
+In:   the CT (HU); masks/lung_whole and masks/airway from Stage 1 (and, for airway_exclusion =
+      model_wall, candidate_av/totalseg_lung_airways_wall); the "frangi" config block.
 Out:  results/<dataset>/<case>/frangi/ (mode normalised) or frangi_skimage/ (mode skimage):
         vesselness.nii.gz       float32 0..1 on the CT grid, before lung/airway masking (0 outside the crop)
         frangi_vessels.nii.gz   binary: arteries + veins together
-        airway_excluded.nii.gz  the dilated airway region removed from the binary mask
+        airway_excluded.nii.gz  the airway exclusion zone removed from the binary mask
 """
 from __future__ import annotations
 
@@ -51,6 +53,12 @@ from skimage.filters import frangi as sk_frangi
 log = logging.getLogger(__name__)
 
 MODES = ("normalised", "skimage")
+# How the airway wall is kept out of the binary mask (config frangi.airway_exclusion):
+#   none       nothing removed
+#   dilate     airway lumen + every voxel within airway_dilation_mm of it (a fixed shell)
+#   model_wall airway lumen + TotalSegmentator's airway-wall mask, no dilation (follows the real wall)
+AIRWAY_EXCLUSION_MODES = ("none", "dilate", "model_wall")
+WALL_MASK = "candidate_av/totalseg_lung_airways_wall"  # Stage 1 file used by model_wall
 # Each mode writes its own folder, so both can be kept and overlaid in 3D Slicer.
 OUTPUT_FOLDERS = {"normalised": "frangi", "skimage": "frangi_skimage"}
 # Gaussian tails beyond 6 sigma are < 1e-8 of the peak: a slab margin of 6 sigma makes slabs
@@ -68,7 +76,8 @@ class FrangiSettings:
     beta: float
     gamma: float | None          # normalised: fixed gamma; skimage: null = skimage's automatic value
     threshold: float
-    airway_dilation_mm: float
+    airway_exclusion: str               # one of AIRWAY_EXCLUSION_MODES
+    airway_dilation_mm: float | None    # only for airway_exclusion = dilate (None otherwise)
     crop_margin_mm: float
     iso_spacing_mm: float | None
     slab_slices: int
@@ -86,11 +95,15 @@ def output_folder(st: FrangiSettings) -> str:
 
 def settings_from_config(fcfg: dict, mode: str | None = None, threshold: float | None = None,
                          airway_dilation_mm: float | None = None, sigmas_mm: list[float] | None = None,
-                         variant: str | None = None) -> FrangiSettings:
+                         variant: str | None = None, airway_exclusion: str | None = None) -> FrangiSettings:
     """Build the settings for one mode from the "frangi" config block (CLI values override)."""
     mode = mode or fcfg["mode"]
     if mode not in MODES:
         raise ValueError(f"frangi mode must be one of {MODES}, not {mode!r}")
+    exclusion = airway_exclusion or fcfg["airway_exclusion"]
+    if exclusion not in AIRWAY_EXCLUSION_MODES:
+        raise ValueError(f"frangi airway_exclusion must be one of {AIRWAY_EXCLUSION_MODES}, not {exclusion!r}")
+    dilation = float(airway_dilation_mm if airway_dilation_mm is not None else fcfg["airway_dilation_mm"])
     return FrangiSettings(
         mode=mode,
         hu_window=tuple(fcfg["hu_window"]),
@@ -98,7 +111,8 @@ def settings_from_config(fcfg: dict, mode: str | None = None, threshold: float |
         alpha=float(fcfg["alpha"]), beta=float(fcfg["beta"]),
         gamma=fcfg["gamma"] if mode == "normalised" else fcfg.get("skimage_gamma"),
         threshold=float(threshold if threshold is not None else fcfg["threshold"][mode]),
-        airway_dilation_mm=float(airway_dilation_mm if airway_dilation_mm is not None else fcfg["airway_dilation_mm"]),
+        airway_exclusion=exclusion,
+        airway_dilation_mm=dilation if exclusion == "dilate" else None,
         crop_margin_mm=float(fcfg["crop_margin_mm"]),
         iso_spacing_mm=fcfg.get("iso_spacing_mm"),
         slab_slices=int(fcfg["slab_slices"]),
@@ -189,7 +203,7 @@ def compute_vesselness(ct: np.ndarray, spacing: np.ndarray, lung: np.ndarray, st
     h = float(st.iso_spacing_mm or spacing.min())  # default: finest CT spacing, so no in-plane detail is lost
     sigmas_vox = [s / h for s in st.sigmas_mm]
     # The crop margin must cover the filter's reach at the largest scale (and the airway dilation).
-    margin_mm = max(st.crop_margin_mm, st.airway_dilation_mm)
+    margin_mm = max(st.crop_margin_mm, st.airway_dilation_mm or 0.0)
     box = mask_bbox(lung, spacing, margin_mm)
     iso = to_isotropic(window_hu(ct[box], st.hu_window), spacing, h)
     slab = min(st.slab_slices, iso.shape[2]) if st.mode == "normalised" else iso.shape[2]
@@ -233,6 +247,26 @@ def airway_exclusion(airway: np.ndarray, spacing: np.ndarray, dilation_mm: float
     return out
 
 
+def exclusion_zone(mode: str, airway: np.ndarray, spacing: np.ndarray, dilation_mm: float | None = None,
+                   wall: np.ndarray | None = None) -> np.ndarray:
+    """The region kept out of the binary mask, for one airway_exclusion mode (see AIRWAY_EXCLUSION_MODES).
+
+    model_wall uses TotalSegmentator's own airway-wall mask: it follows the real wall, which is thicker
+    around large bronchi and thinner around small ones, instead of one fixed distance. Why it was added:
+    with the lung_vessels airway mask (larger than the old LEGACY one), a 2 mm shell removed 17.7 % of
+    the expert vessel volume on HiPaS 107, because arteries run right beside the bronchi.
+    """
+    if mode == "none":
+        return np.zeros(airway.shape, bool)
+    if mode == "dilate":
+        return airway_exclusion(airway, spacing, float(dilation_mm))
+    if mode == "model_wall":
+        if wall is None:
+            raise ValueError(f"airway_exclusion = model_wall needs {WALL_MASK}")
+        return airway | wall
+    raise ValueError(f"airway_exclusion must be one of {AIRWAY_EXCLUSION_MODES}, not {mode!r}")
+
+
 def binary_mask(vesselness: np.ndarray, lung: np.ndarray, excluded: np.ndarray, threshold: float) -> np.ndarray:
-    """Vessel voxels: vesselness >= threshold, inside the lung, outside the dilated airway."""
+    """Vessel voxels: vesselness >= threshold, inside the lung, outside the airway exclusion zone."""
     return (vesselness >= threshold) & lung & ~excluded

@@ -13,8 +13,9 @@ Pipeline/                     (= "fyp/")
 │                 av_separation.py (Simple_AV_seg); evaluation.py  <- placeholder
 ├── scripts/      inspect_data.py, run_stage1.py, slurm_stage1.sh, run_frangi.py,
 │                 run_av_seg.py, slurm_av_seg.sh, download_avseg.sh, check_avseg_install.sh,
-│                 compare_frangi_gt.py, compare_masks.py (Stage 1 old-vs-new mask check)
-├── tests/        test_frangi.py, test_av_separation.py (CPU; run with python tests/<file>),
+│                 compare_frangi_gt.py, compare_masks.py (Stage 1 old-vs-new mask check),
+│                 rebuild_stage1_masks.py (masks + QC from saved totalseg_raw, new folder)
+├── tests/        test_stage1_masks.py, test_frangi.py, test_av_separation.py (CPU; python tests/<file>),
 │                 avseg_equivalence.py (GPU: wrapper vs the author's code)
 ├── notebooks/    01_inspect_data.ipynb, 02_stage1_single_case.ipynb
 ├── configs/      default.yaml (laptop), colab.yaml, hipas_spacing.csv, airrc_cases.csv
@@ -62,7 +63,7 @@ pip install -r requirements.txt       # do NOT pip install nnunetv2 separately
 Model weights (a few hundred MB per task) are downloaded on first use into
 `%USERPROFILE%\.totalsegmentator`. The MX450 GPU (2 GB) is too small for TotalSegmentator, so the
 laptop uses the CPU. Measured on PA000005 (a PARSE case since removed as a duplicate; 16 GB RAM, 8 threads, `--fast`): `total` ≈ 2 min,
-`lung_vessels_LEGACY` ≈ 13 min, `lung_vessels` ≈ 16 min, so **≈ 31 min per case**. Without
+`lung_vessels` ≈ 16 min, so **≈ 18 min per case** (the `lung_vessels_LEGACY` task, ≈ 13 min, is no longer run). Without
 `--fast` the `total` task takes longer. Keep `nr_threads: 1` on the laptop: TotalSegmentator's
 default of 6 saving workers ran out of RAM.
 
@@ -102,6 +103,10 @@ python scripts/run_stage1.py --dataset parse2022 --case PA000053 --fast
 # 3. Full batch. Finished cases are skipped, so re-running resumes after a crash.
 python scripts/run_stage1.py --dataset all
 python scripts/run_stage1.py --dataset hipas --overwrite      # redo even if finished
+
+# 4. A mask rule changed? Rebuild masks + QC from the saved TotalSegmentator output (no model run),
+#    into a NEW results folder; the old one is only read.
+python scripts/rebuild_stage1_masks.py --dataset all --results-root results_lungvessels
 ```
 
 | option | meaning |
@@ -130,23 +135,26 @@ A plain-language walk-through of the code is in [`docs/stage1_code_guide.md`](do
 2. **TotalSegmentator `total`** with `roi_subset` = 5 lobes, trachea, heart, pulmonary_vein, aorta,
    superior_vena_cava. Names are checked against the installed version. (2.18.0 has **no
    `pulmonary_artery`** class in `total`.)
-3. **`lung_vessels_LEGACY`** produces `lung_vessels` (arteries **and** veins together) and
-   `lung_trachea_bronchia`. In TotalSegmentator 2.18 this is the model your project brief calls
-   "lung_vessels".
-4. **`lung_vessels`** (newer model) produces `lung_airways`, `lung_airways_wall`, `lung_arteries` and
-   `lung_veins`. These are kept in `candidate_av/` as one candidate method for the later artery/vein stage.
-5. **Derived masks:** whole lung = union of 5 lobes; left = 2 left lobes; right = 3 right lobes;
-   airway = trachea ∪ trachea/bronchia.
-6. **Saving.** Every mask is saved with the **CT's own affine and header**.
-7. **QC 2** (`src/qc2_masks.py` → `qc2.json`, `qc2.csv`), run on the saved mask files:
+3. **`lung_vessels`** produces `lung_airways`, `lung_airways_wall`, `lung_arteries` and `lung_veins`.
+   All four are kept in `candidate_av/` (the artery/vein pair is one candidate method for the later
+   artery/vein stage). The older `lung_vessels_LEGACY` model is no longer used (agreed with the
+   supervisor; reasons in `docs/stage1_code_guide.md`; old code under the git tag `before-legacy-removal`).
+4. **Derived masks:** whole lung = union of 5 lobes; left = 2 left lobes; right = 3 right lobes;
+   airway = trachea ∪ lung_airways (lumen, not the wall); vessels_combined = lung_arteries ∪ lung_veins
+   (arteries + veins together, including the central vessels outside the lung).
+5. **Saving.** Every mask is saved with the **CT's own affine and header**.
+6. **QC 2** (`src/qc2_masks.py` → `qc2.json`, `qc2.csv`), run on the saved mask files:
    * per-mask checks: geometry matches the CT, values are binary, voxel count, volume (mL), empty;
    * connected components for the lung and vessel masks;
    * flags for: lung volume outside 1.5–9 L, right/left ratio outside 0.7–1.8, more than one sizeable
-     component per lung, and less than 80% of vessel voxels inside the (dilated) lung;
-   * added (provisional limits): missing task outputs, vessel % of lung volume, airway volume;
+     component per lung;
+   * vessel volume inside the lung mask (`volume_in_lung_ml`; also `vessels_combined_in_lung_ml` in the
+     summary) and the share of each vessel mask inside the lung (reported, not flagged: central vessels
+     lie outside the lung by design);
+   * added (provisional limits): missing task outputs, vessel % of lung volume (inside-lung volume), airway volume;
    * every flag is **technical** (rerun: output missing, a whole task empty, wrong grid) or
      **quality** (keep and record: the task ran but one structure is poor). QC never changes a mask.
-8. **QC 1 checks that need masks** (in `qc1.json`): lung coverage (not cut off at top/bottom)
+7. **QC 1 checks that need masks** (in `qc1.json`): lung coverage (not cut off at top/bottom)
    and anatomical orientation (heart on the left, trachea above the lungs).
 
 ### Outputs
@@ -154,7 +162,7 @@ A plain-language walk-through of the code is in [`docs/stage1_code_guide.md`](do
 results/<dataset>/<case_id>/
     ct_metadata.json     shape, spacing, origin, orientation, affine, source + ground-truth paths
     masks/               lung_whole, lung_left, lung_right, 5 lobes, trachea, airway,
-                         vessels_combined (arteries+veins), heart, pulmonary_vein, aorta, superior_vena_cava
+                         vessels_combined (arteries+veins, incl. central), heart, pulmonary_vein, aorta, superior_vena_cava
     candidate_av/        totalseg_lung_arteries, totalseg_lung_veins, totalseg_lung_airways, totalseg_lung_airways_wall
     totalseg_raw/<task>/ untouched TotalSegmentator output
     qc1.json             QC 1 (prepared CT and labels; coverage and orientation)
@@ -189,12 +197,15 @@ python tests/test_frangi.py                                        # synthetic c
 python scripts/run_frangi.py --dataset hipas --case 107            # needs Stage 1 done for the case
 python scripts/run_frangi.py --dataset hipas --case 107 --mode skimage   # plain skimage, for comparison
 python scripts/run_frangi.py --dataset hipas --case 107 --rethreshold --threshold 0.15   # no re-filtering
+python scripts/run_frangi.py --dataset hipas --case 107 --rethreshold --airway-exclusion dilate --airway-dilation-mm 1
 ```
 * Default `mode: normalised`: scale-normalised Frangi with a fixed `gamma` (plain skimage gives wide
   vessels low scores and sets `gamma` per image; see the guide, section 3.4).
 * The CT is resampled to cubic voxels before filtering and the result is resampled back to the CT grid.
+* Airway wall removal (`frangi.airway_exclusion`, **PROVISIONAL**): `model_wall` (default: airway +
+  TotalSegmentator's airway-wall mask), `dilate` (airway + `airway_dilation_mm`) or `none`.
 * Scales are set in mm (`frangi.sigmas_mm`). The HU window, `gamma`, `alpha`, threshold and airway
-  dilation are **PROVISIONAL** (to be tuned on ~10 HiPaS cases; window and `gamma` frozen together).
+  exclusion are **PROVISIONAL** (to be tuned on ~10 HiPaS cases; window and `gamma` frozen together).
 * Outputs in `results/<ds>/<case>/frangi/` (`frangi_skimage/` for mode skimage): `vesselness.nii.gz`
   (float, before masking), `frangi_vessels.nii.gz`, `airway_excluded.nii.gz`, `qc.json/csv`,
   `frangi_done.json`; one row per case in `results/frangi_summary.csv`.

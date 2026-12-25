@@ -55,16 +55,14 @@ totalseg:
     - pulmonary_vein
     - aorta
     - superior_vena_cava
-  vessel_tasks:
-    - lung_vessels_LEGACY
+  vessel_tasks:                # lung_vessels_LEGACY no longer used (see default.yaml)
     - lung_vessels
 
 qc2:
   lung_volume_ml: [1500, 9000]
   right_left_ratio: [0.7, 1.8]
   min_component_ml: 1.0
-  min_vessel_inside_lung: 0.80
-  vessel_percent_of_lung: [1, 15]  # PROVISIONAL, see default.yaml
+  vessel_percent_of_lung: [1, 15]  # PROVISIONAL, inside-lung volume; see default.yaml
   airway_volume_ml: [10, 200]      # PROVISIONAL
 
 qc1:                          # QC 1, ALL PROVISIONAL; reasons in default.yaml
@@ -90,7 +88,8 @@ frangi:                       # reasons and PROVISIONAL notes in default.yaml
   alpha: 0.5                  # PROVISIONAL
   beta: 0.5
   threshold: {normalised: 0.10, skimage: 0.10}   # PROVISIONAL
-  airway_dilation_mm: 2.0     # PROVISIONAL
+  airway_exclusion: model_wall   # PROVISIONAL: none | dilate | model_wall
+  airway_dilation_mm: 2.0     # PROVISIONAL; only for airway_exclusion = dilate
   crop_margin_mm: 10
   iso_spacing_mm: null
   slab_slices: 64             # Colab has ~12 GB RAM

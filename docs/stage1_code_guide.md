@@ -65,6 +65,7 @@ To change behaviour, edit the settings file, not the code.
 | [`src/viz.py`](../src/viz.py) | Draws masks overlaid on the CT, for the notebooks. |
 | [`notebooks/`](../notebooks/) | The same pipeline run on a single scan, with pictures, for exploring. |
 | [`scripts/slurm_stage1.sh`](../scripts/slurm_stage1.sh) | Template for running the batch on the university cluster. |
+| [`scripts/rebuild_stage1_masks.py`](../scripts/rebuild_stage1_masks.py) | Rebuilds the derived masks, QC 2 and the QC 1 mask checks from a finished case's saved `totalseg_raw/`, **without** running TotalSegmentator again, into a **new** results folder (the old one is only read). Used when a mask rule changes. |
 | `src/frangi.py` and the other Stage 2 files | Stage 2 (Frangi; later Simple_AV_seg): see [`stage2_code_guide.md`](stage2_code_guide.md). `src/av_separation.py` and `src/evaluation.py` are still placeholders. |
 
 ---
@@ -118,13 +119,14 @@ reported as **"QC 1 checks that need masks"**:
 `hipas_affine`. It does not point to the segmentation models.
 
 ### 3 + 4. TotalSegmentator: [`src/totalseg_runner.py`](../src/totalseg_runner.py)
-**What.** Runs three TotalSegmentator tasks and keeps their untouched output in `totalseg_raw/<task>/`:
+**What.** Runs two TotalSegmentator tasks and keeps their untouched output in `totalseg_raw/<task>/`:
 
 | Task | Gives |
 |---|---|
 | `total` (only the structures listed in `total_roi_subset`) | 5 lung lobes, trachea, heart, pulmonary vein, aorta, superior vena cava |
-| `lung_vessels_LEGACY` | lung vessels, arteries and veins **together**; trachea + bronchi |
-| `lung_vessels` (newer model) | arteries and veins **separately**; airways; airway walls |
+| `lung_vessels` | arteries and veins **separately**; airways (lumen); airway walls |
+
+The older `lung_vessels_LEGACY` model is no longer run (see "Why LEGACY was dropped" below).
 
 **Why.** These are the anatomy everything else is built on.
 
@@ -152,11 +154,27 @@ That is still an open question.
 - left lung = 2 left lobes;
 - right lung = 3 right lobes;
 - whole lung = all 5 lobes;
-- `airway` = trachea (`total`) + bronchi (`lung_vessels_LEGACY`);
-- `vessels_combined` = the LEGACY vessel mask (arteries + veins together; **not** an artery mask).
+- `airway` = trachea (`total`) + `lung_airways` (`lung_vessels`): the **lumen** (the air inside),
+  **not** the airway wall;
+- `vessels_combined` = `lung_arteries` + `lung_veins` (`lung_vessels`): arteries and veins together;
+  **not** an artery mask. It also contains the central vessels (pulmonary trunk, hilum), which lie
+  outside the lung mask; QC 2 reports the part inside the lung separately.
 
-The newer model's artery/vein output goes into `candidate_av/`. It is one *candidate* method for the
-later artery/vein stage, not the truth.
+The model's four outputs are also kept unchanged in `candidate_av/`. The artery/vein pair is one
+*candidate* method for the later artery/vein stage, not the truth.
+
+Checked on HiPaS 107: the four `lung_vessels` outputs never overlap (one class per voxel), and the
+trachea from `total` touches no vessel voxel. The `total` trachea does share 3.6 mL with
+`lung_airways_wall`, so the airway mask contains some wall at the trachea, outside the lungs only.
+
+**Why LEGACY was dropped (agreed with the supervisor, December 2026).** Until then `vessels_combined`
+and the bronchi came from `lung_vessels_LEGACY`. On HiPaS 107 (DICC, full resolution) it gave
+`vessels_combined` = 93.1 mL (all of it inside the lung, 2.6 % of lung volume, 1668 pieces) and
+`airway` = 34.0 mL. The newer model gives 416.0 mL (176.8 mL inside the lung, 4.9 %; 39 pieces) and
+53.3 mL. Against the expert labels inside the lung, LEGACY found only 47 % of the expert vessel
+volume (precision 0.58, Dice 0.52), and it misses the central vessels entirely. The old results
+are kept under the git tag `before-legacy-removal` and in `results/`; the rebuilt ones are in
+`results_lungvessels/`.
 
 Every mask is saved with the CT's own affine and header, so it overlays the CT exactly in 3D Slicer.
 
@@ -165,18 +183,24 @@ Every mask is saved with the CT's own affine and header, so it overlays the CT e
 - **Task outputs.** Did every task write all its files?
 - **Per mask:** same grid as the CT; empty or not; only 0/1 values; volume (mL); number of separate
   pieces (connected components).
-- **Per case:** lung volume, right/left lung ratio, each lung in one piece, vessels inside the lung,
-  vessel volume as % of lung volume, and airway volume.
+- **Per case:** lung volume, right/left lung ratio, each lung in one piece, vessel volume
+  **inside the lung** and its % of lung volume, and airway volume.
+- **Vessels inside the lung.** For each vessel mask: `volume_in_lung_ml` (inside the plain
+  `lung_whole` mask) and `percent_of_lung_volume` (= that volume ÷ lung volume; the check uses this,
+  range PROVISIONAL 1–15 %). `fraction_inside_lung` (share of the mask inside the lung dilated by
+  3 voxels) is **reported, not flagged**: the model correctly includes the central vessels outside
+  the lung (HiPaS 107: 0.48).
 
-There is no vessel–airway overlap check: the vessel mask and the bronchi both come from one
-`lung_vessels_LEGACY` output, which gives each voxel only one class, so they can never overlap.
+There is no vessel–airway overlap check: the vessels and the bronchi (`lung_airways`) come from one
+`lung_vessels` output, which gives each voxel only one class, so they can never overlap; the trachea
+lies outside the lungs, away from the lung vessels.
 
 Every flag gets a **type**, decided by its **cause**:
 
 | Type | When | What to do |
 |---|---|---|
 | **technical** | A task's output is missing; **all** masks of a task are empty; a mask is not on the CT grid or not 0/1; a crash (the case then has `status = failed`) | Rerun the case (`qc2_needs_rerun = True`) |
-| **quality** | The task ran and its other masks are fine, but one structure is empty, implausible or poor (e.g. lung ratio, vessels outside the lung) | **Do not rerun.** Keep the mask and record the flag: it is a result for validation |
+| **quality** | The task ran and its other masks are fine, but one structure is empty, implausible or poor (e.g. lung ratio, vessel % of lung) | **Do not rerun.** Keep the mask and record the flag: it is a result for validation |
 
 The same rule applies to every structure, including pulmonary vein, lung arteries and lung veins.
 
@@ -199,7 +223,7 @@ results/<dataset>/<case_id>/
     qc1.json             QC 1: spacing, orientation, HU, labels; + "needs_masks": coverage, anatomical orientation
     totalseg_raw/<task>/ untouched TotalSegmentator output, one file per structure (+ .done marker)
     masks/               lung_whole, lung_left, lung_right, 5 lobes, trachea, airway, heart,
-                         pulmonary_vein, aorta, superior_vena_cava, vessels_combined (arteries+veins)
+                         pulmonary_vein, aorta, superior_vena_cava, vessels_combined (arteries+veins, incl. central)
     candidate_av/        totalseg_lung_arteries, totalseg_lung_veins, totalseg_lung_airways, totalseg_lung_airways_wall
     qc2.json             QC 2, everything (incl. technical_flags, quality_flags, needs_rerun, task_outputs)
     qc2.csv              QC 2, one row per mask (opens in Excel)
@@ -216,6 +240,7 @@ results/logs/stage1_<time>.log one log per run; software versions at the top
   vessels_combined_ml, qc2_flags, error`
 - `qc1_passed, qc1_flags, qc2_needs_rerun, qc2_technical_flags, qc2_quality_flags`
 - `use_roi_subset` (whether `total` ran with `roi_subset`; also in `stage1_done.json`)
+- `vessels_combined_in_lung_ml` (the part of `vessels_combined` inside `lung_whole`; also in `stage1_done.json`)
 
 Every QC column starts with `qc1_` (input checks) or `qc2_` (mask checks). `qc2_passed` /
 `qc2_flags` cover all QC 2 flags, of either type. Older summary CSVs, whose QC 2 columns started
@@ -276,6 +301,18 @@ For many cases, use the job-array template [`scripts/slurm_stage1.sh`](../script
   - `qc1_passed = False`: check that dataset's preparation (spacing, orientation, labels).
 - **To view in 3D Slicer:** load the CT (`ct_metadata.json` → `ct_nifti`), then the masks from `masks/`.
 
+### Rebuilding masks after a mask rule changes (no TotalSegmentator run)
+```bash
+python scripts/rebuild_stage1_masks.py --dataset hipas --case 107 --results-root results_lungvessels
+python scripts/rebuild_stage1_masks.py --dataset all --results-root results_lungvessels   # every done case
+```
+It reads the finished cases in `--from-root` (default `results/`), copies `totalseg_raw/total` and
+`totalseg_raw/lung_vessels`, `ct_metadata.json` and `qc1.json`, then reruns masks → QC 2 → QC 1 mask
+checks → `stage1_done.json` (with a `rebuilt_from` record) in the new folder. It refuses to write into
+the folder it reads. HiPaS 107 took 162 s on the laptop. On DICC, pass the same `--raw-root` /
+`--converted-root` as the Stage 1 job, `--from-root ~/fyp/results/stage1_fullres_noroi` and a new
+`--results-root`.
+
 ---
 
 ## 6. Important points found while building it
@@ -284,7 +321,8 @@ For many cases, use the job-array template [`scripts/slurm_stage1.sh`](../script
    were drawn separately, so they differ. The PARSE copies have been removed from the dataset; the
    record is kept as a comment above `duplicates` in the config.
 2. **`vessels_combined` contains arteries and veins together.** Never treat it as an artery mask.
-   It also covers only vessels *inside* the lungs, not the large central vessels.
+   Since LEGACY was dropped it also contains the large central vessels outside the lungs; use
+   `vessels_combined_in_lung_ml` for lung measures.
 3. **TotalSegmentator 2.18 has no `pulmonary_artery` class** in the `total` task (see step 3 + 4).
 4. **On the laptop, only one worker process is used** when saving masks (`nr_threads: 1`). With
    more, the laptop ran out of memory.

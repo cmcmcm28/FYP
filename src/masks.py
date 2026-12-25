@@ -1,8 +1,9 @@
 """Derived masks - combine TotalSegmentator outputs into the Stage 1 masks.
 
 What: copies the lobes and central structures, builds left/right/whole lung as unions of
-      lobes, airway = trachea + bronchi, and the combined lung-vessel mask; keeps the newer
-      model's artery/vein/airway output separately as a candidate for the later A/V stage.
+      lobes, airway = trachea + bronchi (lumen), and the combined lung-vessel mask
+      (arteries + veins); keeps the lung_vessels model's artery/vein/airway output separately
+      as a candidate for the later A/V stage.
 Why:  later stages need whole-lung, airway and vessel masks, not 20 separate model classes.
       Every mask is re-saved with the CT's own affine and header (io.save_mask_like), so all
       outputs overlay the CT exactly in 3D Slicer, whatever header TotalSegmentator wrote.
@@ -25,8 +26,9 @@ LOBES_LEFT = ["lung_upper_lobe_left", "lung_lower_lobe_left"]
 LOBES_RIGHT = ["lung_upper_lobe_right", "lung_middle_lobe_right", "lung_lower_lobe_right"]
 CENTRAL = ["trachea", "heart", "pulmonary_vein", "aorta", "superior_vena_cava"]
 
-# New lung_vessels model outputs -> file names in candidate_av/. Prefixed with "totalseg_"
+# lung_vessels model outputs -> file names in candidate_av/. Prefixed with "totalseg_"
 # because they are one *candidate* artery/vein method to be evaluated later, not ground truth.
+# (The older lung_vessels_LEGACY model is no longer used; see docs/stage1_code_guide.md.)
 NEW_MODEL_CLASSES = ["lung_arteries", "lung_veins", "lung_airways", "lung_airways_wall"]
 
 
@@ -50,7 +52,7 @@ def build_stage1_masks(ct: nib.Nifti1Image, raw_dirs: dict[str, Path], case_dir:
     """Create all Stage 1 masks for one case.
 
     raw_dirs maps TotalSegmentator task name -> its raw output folder
-    (keys: "total", optionally "lung_vessels_LEGACY", "lung_vessels").
+    (keys: "total" and "lung_vessels").
     Returns {mask_name: {"path": ..., "source": ...}} describing what was written.
     """
     masks_dir, cand_dir = case_dir / "masks", case_dir / "candidate_av"
@@ -82,21 +84,20 @@ def build_stage1_masks(ct: nib.Nifti1Image, raw_dirs: dict[str, Path], case_dir:
         if arr is not None:
             save(n, arr, f"total:{n}")
 
-    # Airway = trachea (total task) + trachea/bronchi (legacy vessel task). Both include the
-    # trachea, but the "total" model marks it more fully; only the legacy model follows the
-    # bronchi down into the lungs. The union keeps both, counting the overlap once.
-    legacy = raw_dirs.get("lung_vessels_LEGACY")
-    bronchia = load_class(legacy, "lung_trachea_bronchia", ct) if legacy else None
-    save("airway", union([central["trachea"], bronchia]),
-         "total:trachea | lung_vessels_LEGACY:lung_trachea_bronchia")
-
-    # Combined lung vessel mask. This contains arteries AND veins (no separation);
-    # it is named "vessels_combined" so it is never mistaken for an artery mask.
+    # Airway = trachea (total task) + lung_airways (lung_vessels task). Both include the trachea,
+    # but the "total" model marks it more fully; lung_airways follows the bronchi down into the
+    # lungs. The union keeps both, counting the overlap once. Only the lumen (the air inside) is
+    # used: lung_airways_wall is NOT added, because a later stage (Frangi) treats the airway as the
+    # lumen and handles the wall itself (see configs/default.yaml, frangi.airway_exclusion).
     new = raw_dirs.get("lung_vessels")
-    if legacy:
-        save("vessels_combined", load_class(legacy, "lung_vessels", ct),
-             "lung_vessels_LEGACY:lung_vessels (arteries + veins together)")
-    elif new:
+    lung_airways = load_class(new, "lung_airways", ct) if new else None
+    save("airway", union([central["trachea"], lung_airways]), "total:trachea | lung_vessels:lung_airways")
+
+    # Combined lung vessel mask = arteries + veins of the lung_vessels model. It contains arteries
+    # AND veins (no separation) and is named "vessels_combined" so it is never mistaken for an artery
+    # mask. This model also marks the central vessels (pulmonary trunk, hilum), which lie outside
+    # the lung mask; QC 2 reports the volume inside the lung separately.
+    if new:
         save("vessels_combined", union([load_class(new, "lung_arteries", ct), load_class(new, "lung_veins", ct)]),
              "lung_vessels:lung_arteries | lung_veins")
 

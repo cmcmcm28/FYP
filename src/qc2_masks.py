@@ -2,8 +2,9 @@
 
 What: did every TotalSegmentator task write all its outputs? For every mask: same grid as
       the CT, empty or not, binary, volume, number of connected pieces; then case-level
-      plausibility: lung volume, right/left ratio, lungs in one piece, vessels inside the
-      lung, vessel share of lung volume, airway volume.
+      plausibility: lung volume, right/left ratio, lungs in one piece, vessel volume inside
+      the lung and its share of lung volume, airway volume. The share of each vessel mask that
+      lies inside the lung is reported but not flagged (the model includes central vessels).
       Every flag is one of two types, decided by its cause:
         technical -> the run went wrong (output missing, a whole task empty, wrong grid): RERUN;
         quality   -> technically valid but poor/implausible mask: record it, pass it on, never rerun.
@@ -32,11 +33,10 @@ log = logging.getLogger(__name__)
 COMPONENT_MASKS = {"lung_whole", "lung_left", "lung_right", "vessels_combined",
                    "totalseg_lung_arteries", "totalseg_lung_veins"}
 VESSEL_MASKS = ["vessels_combined", "totalseg_lung_arteries", "totalseg_lung_veins"]
-# Only the LEGACY model is restricted to the lungs, so only it is flagged when vessels fall
-# outside them. The newer model also segments the central pulmonary arteries/veins (trunk,
-# hilum, left atrium inflow), which correctly lie outside the lung mask. In PARSE PA000005,
-# 45% of the ground-truth artery itself is outside the lungs. Its fraction is still reported.
-FLAG_OUTSIDE_LUNG = {"vessels_combined"}
+# No "vessels outside the lung" flag: the lung_vessels model also segments the central pulmonary
+# arteries/veins (trunk, hilum, left atrium inflow), which correctly lie outside the lung mask
+# (in PARSE PA000005, 45% of the ground-truth artery itself is outside the lungs). The fraction
+# inside is still reported, and the "% of lung volume" check uses only the volume inside the lung.
 STRUCT_26 = ndimage.generate_binary_structure(3, 3)  # 26-connectivity: diagonal neighbours touch
 
 # Flag types, decided by CAUSE (not by which structure it is):
@@ -52,9 +52,9 @@ def source_tasks(mask: str) -> set[str]:
     if mask.startswith("totalseg_"):
         return {"lung_vessels"}
     if mask == "vessels_combined":
-        return {"lung_vessels_LEGACY", "lung_vessels"}
+        return {"lung_vessels"}
     if mask == "airway":
-        return {"total", "lung_vessels_LEGACY"}
+        return {"total", "lung_vessels"}
     return {"total"}
 
 
@@ -161,33 +161,40 @@ def run_qc2(case_dir: Path, ct: nib.Nifti1Image, qc2_cfg: dict, expected_outputs
         if r and r.get("n_components_ge_min", 1) > 1:
             add(QUALITY, f"{side}: {r['n_components_ge_min']} components >= {qc2_cfg['min_component_ml']} mL (expected 1)")
 
-    # Vessels should lie inside the lungs. The lung mask is dilated by a few voxels because
-    # hilar vessels sit right at the lung boundary.
-    vessel_inside = {}
+    # Vessel volume inside the lung (plain lung_whole mask, not dilated) -> volume_in_lung_ml and
+    # percent_of_lung_volume (= inside-lung volume / lung volume). The model also marks central
+    # vessels outside the lung, so the whole-mask volume would overstate the lung's vessel share.
+    # fraction_inside_lung (reported only, no flag) uses the lung mask dilated by 3 voxels, as before,
+    # because hilar vessels sit right at the lung boundary; it stays comparable with older runs.
+    vessel_inside, vessel_in_lung_ml = {}, {}
     if "lung_whole" in arrays:
+        voxel_ml = float(np.prod(ct.header.get_zooms()[:3])) / 1000.0
         lung_dil = ndimage.binary_dilation(arrays["lung_whole"], iterations=3)
         for v in VESSEL_MASKS:
             if v in arrays and arrays[v].any():
-                frac = float((arrays[v] & lung_dil).sum() / arrays[v].sum())
-                vessel_inside[v] = round(frac, 4)
-                by_name[v]["fraction_inside_lung"] = round(frac, 4)
-                by_name[v]["percent_of_lung_volume"] = round(100 * by_name[v]["volume_ml"] / max(lung["volume_ml"], 1e-6), 2)
-                if v in FLAG_OUTSIDE_LUNG and frac < qc2_cfg["min_vessel_inside_lung"]:
-                    add(QUALITY, f"{v}: only {frac:.0%} of voxels inside the lung mask")
+                frac = round(float((arrays[v] & lung_dil).sum() / arrays[v].sum()), 4)
+                in_lung = round(float((arrays[v] & arrays["lung_whole"]).sum()) * voxel_ml, 2)
+                vessel_inside[v], vessel_in_lung_ml[v] = frac, in_lung
+                by_name[v]["fraction_inside_lung"] = frac
+                by_name[v]["volume_in_lung_ml"] = in_lung
+                by_name[v]["percent_of_lung_volume"] = round(100 * in_lung / max(lung["volume_ml"], 1e-6), 2)
 
     # --- added checks (thresholds under qc2: in the config are PROVISIONAL) ---
     v = by_name.get("vessels_combined")
     if v and "percent_of_lung_volume" in v:
         lo, hi = qc2_cfg["vessel_percent_of_lung"]
         if not lo <= v["percent_of_lung_volume"] <= hi:
-            add(QUALITY, f"vessels_combined is {v['percent_of_lung_volume']:.1f}% of lung volume, outside {lo}-{hi}%")
+            add(QUALITY, f"vessels_combined inside the lung is {v['percent_of_lung_volume']:.1f}% of lung volume, "
+                         f"outside {lo}-{hi}%")
     airway = by_name.get("airway")
     if airway and not airway["empty"]:
         lo, hi = qc2_cfg["airway_volume_ml"]
         if not lo <= airway["volume_ml"] <= hi:
             add(QUALITY, f"airway volume {airway['volume_ml']:.0f} mL outside {lo}-{hi} mL")
-    # No vessel-airway overlap check: vessels_combined and the bronchi in "airway" come from one
-    # lung_vessels_LEGACY label map (one class per voxel), so their overlap is always zero.
+    # No vessel-airway overlap check: vessels_combined and the bronchi in "airway" (lung_airways) come
+    # from one lung_vessels label map (one class per voxel), so they cannot overlap. The trachea part of
+    # "airway" comes from the "total" model, but the trachea lies outside the lungs, away from the lung
+    # vessels, so an overlap there is not expected either.
 
     for t, r in tasks.items():
         if not r["folder_exists"]:
@@ -198,7 +205,8 @@ def run_qc2(case_dir: Path, ct: nib.Nifti1Image, qc2_cfg: dict, expected_outputs
             add(TECHNICAL, f"totalseg_raw/{t}: ALL outputs empty")
 
     return {"masks": rows, "right_left_ratio": round(ratio, 3) if ratio else None,
-            "vessel_fraction_inside_lung": vessel_inside, "flags": flags, "passed": not flags,
+            "vessel_fraction_inside_lung": vessel_inside, "vessel_volume_in_lung_ml": vessel_in_lung_ml,
+            "flags": flags, "passed": not flags,
             "technical_flags": typed[TECHNICAL], "quality_flags": typed[QUALITY],
             "needs_rerun": bool(typed[TECHNICAL]), "task_outputs": tasks}
 
@@ -211,7 +219,7 @@ def save_qc2(qc2: dict, case_dir: Path) -> None:
     (case_dir / "qc2.json").write_text(json.dumps(qc2, indent=2))
     cols = ["folder", "mask", "voxels", "volume_ml", "empty", "shape_match", "spacing_match", "affine_match",
             "values", "n_components", "n_components_ge_min", "largest_component_share",
-            "fraction_inside_lung", "percent_of_lung_volume"]
+            "fraction_inside_lung", "percent_of_lung_volume", "volume_in_lung_ml"]
     with open(case_dir / "qc2.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
         w.writeheader()

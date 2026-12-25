@@ -78,12 +78,13 @@ totalseg:
     - pulmonary_vein
     - aorta
     - superior_vena_cava
-  # Lung vessel models to run:
-  #   lung_vessels_LEGACY -> lung_vessels (arteries AND veins together) + lung_trachea_bronchia
-  #   lung_vessels        -> lung_airways, lung_airways_wall, lung_arteries, lung_veins (newer model;
-  #                          its artery/vein output is kept as a candidate for the later A/V stage)
+  # Lung vessel model to run:
+  #   lung_vessels -> lung_airways, lung_airways_wall, lung_arteries, lung_veins (the newer model).
+  #   vessels_combined = lung_arteries + lung_veins; airway = trachea + lung_airways (see masks.py).
+  #   Its artery/vein output is also kept separately as a candidate for the later A/V stage.
+  # The older lung_vessels_LEGACY model is no longer used (agreed with the supervisor, Dec 2026):
+  # it misses the central vessels and its vessel mask is much thinner (see docs/stage1_code_guide.md).
   vessel_tasks:
-    - lung_vessels_LEGACY
     - lung_vessels
 
 qc2:
@@ -91,10 +92,12 @@ qc2:
   lung_volume_ml: [1500, 9000]     # whole-lung volume on adult chest CT
   right_left_ratio: [0.7, 1.8]     # right lung is normally ~10-20% larger than left
   min_component_ml: 1.0            # components smaller than this are counted as "small fragments"
-  min_vessel_inside_lung: 0.80     # share of lung-vessel voxels expected inside the dilated lung mask
   # --- PROVISIONAL (added with the QC 2 flag types; to be checked on more cases) ---
-  vessel_percent_of_lung: [1, 15]  # vessels_combined as % of lung volume; guess from typical CT values (PA000053 4.9%, HiPaS 107 2.6%)
-  airway_volume_ml: [10, 200]      # trachea + bronchi; guess (PA000053 31.6 mL, HiPaS 107 34.1 mL)
+  # vessels_combined volume INSIDE the lung mask, as % of lung volume. The newer model also marks the
+  # central vessels outside the lung, so the whole-mask volume is not a lung measure. Range is a guess
+  # (HiPaS 107: 4.9 % with the lung_vessels model; 2.6 % with the dropped LEGACY model).
+  vessel_percent_of_lung: [1, 15]  # PROVISIONAL
+  airway_volume_ml: [10, 200]      # trachea + lung_airways (lumen, not the wall); guess (HiPaS 107: 53.3 mL; LEGACY gave 34.0 mL)
 
 # QC 1: checks on the prepared CT and labels. ALL VALUES PROVISIONAL.
 # A QC 1 flag points to the dataset's preparation step; it never stops the run or changes data.
@@ -160,8 +163,16 @@ frangi:
   threshold:                # PROVISIONAL. Binary mask = vesselness >= threshold. Per mode, because the two
     normalised: 0.10        # modes give differently scaled vesselness. Re-threshold without re-filtering:
     skimage: 0.10           #   python scripts/run_frangi.py --case <id> --rethreshold --threshold <t>
-  airway_dilation_mm: 2.0   # PROVISIONAL. The airway mask is the lumen; its bright wall (~1-2 mm in lobar/segmental
-                            # bronchi) looks like a vessel to the filter. Voxels within this distance of the airway are removed.
+  # The airway mask is the lumen; its bright wall (~1-2 mm in lobar/segmental bronchi) looks like a vessel
+  # to the filter, so the wall region is removed from the binary mask. How (airway_exclusion):
+  #   none       -> nothing removed
+  #   dilate     -> airway + every voxel within airway_dilation_mm of it
+  #   model_wall -> airway + TotalSegmentator's own airway-wall mask (candidate_av/totalseg_lung_airways_wall),
+  #                 no dilation. Follows the real wall thickness instead of a fixed distance.
+  # With the newer, larger airway mask, dilate 2 mm removed 17.7 % of the expert vessels on HiPaS 107.
+  # The final choice is made on the tuning cases, not on HiPaS 107 alone.
+  airway_exclusion: model_wall   # PROVISIONAL
+  airway_dilation_mm: 2.0   # PROVISIONAL; used only when airway_exclusion = dilate
   # Processing (not tuned values; they do not change the result, only memory/time):
   crop_margin_mm: 10        # margin around the lung bounding box that is filtered
   iso_spacing_mm: null      # isotropic voxel size; null = the CT's finest spacing (no in-plane detail lost)

@@ -12,9 +12,8 @@ echo "weights folder: $TOTALSEG_HOME_DIR"
 
 # total               full-resolution anatomy model; also includes the 6 mm model used for cropping
 # total_fast          3 mm model, only needed for --fast test runs
-# lung_vessels_LEGACY arteries+veins together, trachea/bronchia
-# lung_vessels        airways, airway wall, arteries, veins (newer model)
-for task in total total_fast lung_vessels_LEGACY lung_vessels; do
+# lung_vessels        airways, airway wall, arteries, veins (lung_vessels_LEGACY is no longer used)
+for task in total total_fast lung_vessels; do
     echo "== $task"
     totalseg_download_weights -t "$task"
 done

@@ -9,6 +9,8 @@ Run from the project root:   python tests/test_frangi.py      (or: python -m pyt
 3. Isotropic resampling: a straight line in an anisotropic block comes back at the same voxels,
    and the round trip keeps the shape.
 4. path_map: a DICC (Linux) path is mapped to the local folder, also when read on Windows.
+5. airway_exclusion modes: none removes nothing, dilate = airway + X mm, model_wall = airway + wall
+   mask (no dilation); the dilation is recorded only in dilate mode; unknown modes are refused.
 """
 from __future__ import annotations
 
@@ -79,6 +81,31 @@ def test_path_map_dicc_to_laptop():
     assert stage1_inputs._remap("/scr/user/y/ct.nii.gz", pm, root) is None
     got = stage1_inputs._remap("C:\\a\\b\\ct.nii.gz", {"C:\\a": "/mnt/a"}, root)
     assert Path(str(got).replace("\\", "/")).as_posix().endswith("mnt/a/b/ct.nii.gz"), got
+
+
+def test_airway_exclusion_modes():
+    airway = np.zeros((15, 15, 15), bool)
+    airway[6:9, 6:9, 2:13] = True
+    wall = np.zeros_like(airway)
+    wall[5:10, 5:10, 2:13] = True
+    wall &= ~airway
+    sp = np.array([1.0, 1.0, 1.0])
+    assert not frangi.exclusion_zone("none", airway, sp).any()
+    assert np.array_equal(frangi.exclusion_zone("dilate", airway, sp, 2.0), frangi.airway_exclusion(airway, sp, 2.0))
+    assert np.array_equal(frangi.exclusion_zone("model_wall", airway, sp, None, wall), airway | wall)
+    for bad in (lambda: frangi.exclusion_zone("model_wall", airway, sp),        # wall mask missing
+                lambda: frangi.exclusion_zone("shell", airway, sp, 2.0)):       # unknown mode
+        try:
+            bad()
+            raise AssertionError("should have raised ValueError")
+        except ValueError:
+            pass
+    from src.config import load_config
+    fcfg = load_config()["frangi"]
+    st = frangi.settings_from_config(fcfg, airway_exclusion="model_wall")
+    assert st.airway_exclusion == "model_wall" and st.airway_dilation_mm is None
+    st = frangi.settings_from_config(fcfg, airway_exclusion="dilate", airway_dilation_mm=1.0)
+    assert st.airway_dilation_mm == 1.0
 
 
 if __name__ == "__main__":
