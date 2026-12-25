@@ -390,7 +390,10 @@ sharing more than `av_max_overlap_percent` (PROVISIONAL 5 %) of the smaller mask
 the lung mask by design.
 
 ### 8.5 How to run (UM DICC)
-**Installing MONAI without touching the working env.** First a dry run (installs nothing):
+**Installing MONAI without touching the working env.** `requirements-avseg.txt` pins `monai==1.5.2`:
+DICC's ~/envs/fyp has torch 2.5.1, and MONAI 1.6.x needs torch ≥ 2.8 (it would upgrade torch).
+MONAI 1.5.2 needs torch ≥ 2.4.1 and numpy ≥ 1.24, < 3 (from its wheel metadata; checked on the laptop,
+not yet on DICC). First a dry run (installs nothing):
 ```bash
 bash scripts/check_avseg_install.sh                 # pip install --dry-run in ~/envs/fyp + a verdict
 ```

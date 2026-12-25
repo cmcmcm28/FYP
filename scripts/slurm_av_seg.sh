@@ -21,9 +21,9 @@
 #   sbatch --array=0-100 scripts/slurm_av_seg.sh
 
 #SBATCH --job-name=fyp_avseg
-#SBATCH --partition=gpu              # TODO: your cluster's GPU partition name
-#SBATCH --gres=gpu:1                 # TODO: some clusters use --gpus=1. GPU memory needed: NOT MEASURED YET
-                                     # (guess >= 16 GB); av_done.json records the peak after the first run.
+#SBATCH --partition=gpu-v100s        # UM DICC partition with V100S GPUs (32 GB each)
+#SBATCH --gpus=1                     # GPU memory needed: NOT MEASURED YET (guess >= 16 GB, so a 32 GB V100S
+                                     # should be enough); av_done.json records the peak after the first run.
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=32G                    # CPU RAM: a 512x512x334 CT needs a few GB (logits are float64 at one point)
 #SBATCH --time=01:00:00              # guess (not measured); the equivalence test runs the method twice
@@ -45,8 +45,11 @@ AVSEG_WEIGHTS="${AVSEG_WEIGHTS:-external/Simple_HiPaS}"
 VENV="${VENV:-$HOME/envs/fyp}"
 # TODO: load your cluster's Python/CUDA modules if the env needs them.
 # module load python/3.10 cuda/12.1
-source "$VENV/bin/activate"
-python -c "import torch, monai; print('torch', torch.__version__, 'monai', monai.__version__)"
+# The env's Python is called by its full path (not `source activate` + `python`), so the job can never
+# pick up another Python from the module system or PATH.
+PY="$VENV/bin/python"
+[[ -x "$PY" ]] || { echo "no Python at $PY (set VENV=...)"; exit 2; }
+"$PY" -c "import torch, monai; print('torch', torch.__version__, 'monai', monai.__version__)"
 nvidia-smi || true                   # shows the GPU and its memory in the log
 
 COMMON=(--dataset "$DATASET" --repo-dir "$AVSEG_REPO" --weights-dir "$AVSEG_WEIGHTS"
@@ -59,7 +62,7 @@ if [[ -n "$NO_RED" ]]; then
 fi
 
 if [[ -n "$EQUIV" ]]; then
-    python tests/avseg_equivalence.py --case "${CASE:?EQUIV=1 needs CASE=<id>}" "${COMMON[@]}"
+    "$PY" tests/avseg_equivalence.py --case "${CASE:?EQUIV=1 needs CASE=<id>}" "${COMMON[@]}"
     exit $?
 fi
 
@@ -68,4 +71,4 @@ if [[ -n "$CASE" ]]; then
 else
     SELECT=(--case-index "${SLURM_ARRAY_TASK_ID:?submit with --array, or set CASE=<id>}")
 fi
-python scripts/run_av_seg.py "${SELECT[@]}" "${COMMON[@]}"
+"$PY" scripts/run_av_seg.py "${SELECT[@]}" "${COMMON[@]}"

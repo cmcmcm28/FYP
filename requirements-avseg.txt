@@ -1,8 +1,11 @@
 # Extra packages for Stage 2b (Simple_AV_seg, GPU), on top of requirements.txt:
-#   pip install -r requirements-avseg.txt
+#   pip install -r requirements-avseg.txt      (first: bash scripts/check_avseg_install.sh, a dry run)
 # torch must be a CUDA build on the cluster (see requirements.txt for the index URL).
-# The author did not pin versions; this is the newest MONAI at the time of writing (Dec 2026).
+# The author did not pin versions. MONAI 1.5.2 is used because UM DICC's env has torch 2.5.1:
+#   monai 1.5.2 requires torch >= 2.4.1 and numpy >= 1.24, < 3 (read from its wheel metadata);
+#   monai 1.6.x requires torch >= 2.8, which would force a torch upgrade.
+# Only monai.inferers.sliding_window_inference is used (with sigma_scale), which 1.5.2 has.
 # The equivalence test (tests/avseg_equivalence.py) runs the author's code and our wrapper with the
 # SAME installed versions, so it checks the wrapper, not version differences. The version used is
 # recorded in every av_done.json.
-monai==1.6.2
+monai==1.5.2
