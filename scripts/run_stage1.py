@@ -72,6 +72,7 @@ def process_case(cfg: dict, case: prepare.Case, device: str, fast: bool = False,
 
     with summary.case_log(case_dir):
         t0 = time.time()
+        steps = summary.StepTimer()  # logs "step ... finished at hh:mm:ss (took N s)" after each step
         log.info("[%s/%s] start (device=%s, fast=%s, use_roi_subset=%s)", case.dataset, case.case_id, device, fast,
                  use_roi_subset)
 
@@ -80,25 +81,31 @@ def process_case(cfg: dict, case: prepare.Case, device: str, fast: bool = False,
         ct = io.load_nifti(nifti_case.image)
         meta = prepare.write_ct_metadata(case, nifti_case, ct, case_dir)
         log.info("  CT shape=%s spacing=%s orientation=%s", meta["shape"], meta["spacing_mm"], meta["orientation"])
+        steps.done("1 prepare")
 
         # 2. QC 1 on the prepared CT and labels (flags only, never stops the run)
         qc1 = qc1_input.run_qc1(cfg, case, nifti_case, ct, case_dir)
+        steps.done("2 QC 1")
 
         # 3+4. TotalSegmentator: anatomy ("total") and lung vessels
         raw_dirs = totalseg_runner.run_all_tasks(cfg["totalseg"], nifti_case.image, case_dir / "totalseg_raw",
                                                  device, fast, use_roi_subset)
+        steps.done("3+4 TotalSegmentator")
 
         # Derived masks: lungs, airway, vessels
         written = masks.build_stage1_masks(ct, raw_dirs, case_dir)
+        steps.done("derived masks")
 
         # 5. QC 2 on the saved masks (flags only), then the QC 1 checks that need masks
         qc2 = qc2_masks.run_qc2(case_dir, ct, cfg["qc2"], totalseg_runner.expected_outputs(cfg["totalseg"]))
         qc2_masks.save_qc2(qc2, case_dir)
         qc1 = qc1_input.run_mask_checks(cfg, ct, case_dir, qc1)
+        steps.done("5 QC 2 + QC 1 mask checks")
 
         # 6. Summary + done marker (written last)
         result = summary.write_case_summary(case, case_dir, device, fast, time.time() - t0, qc1, qc2, written,
-                                            use_roi_subset)
+                                            use_roi_subset, steps)
+        steps.done("6 summary")
         log.info("[%s/%s] done in %.0f s, QC 1 %s, QC 2 %s", case.dataset, case.case_id, result["seconds"],
                  "passed" if qc1["passed"] else f"{len(qc1['flags'])} flag(s)",
                  "passed" if qc2["passed"] else f"{len(qc2['technical_flags'])} technical (rerun) / "

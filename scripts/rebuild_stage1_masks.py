@@ -77,33 +77,39 @@ def rebuild_case(cfg: dict, from_root: Path, case: prepare.Case) -> dict:
     summary.start_case_dir(dst, overwrite=True)  # only reached when not done or --overwrite
     with summary.case_log(dst):
         t0 = time.time()
+        steps = summary.StepTimer()
         log.info("[%s/%s] rebuild from %s (no TotalSegmentator run)", case.dataset, case.case_id, src)
         old_done = json.loads((src / "stage1_done.json").read_text())
         tasks = ["total", *cfg["totalseg"]["vessel_tasks"]]
         copy_inputs(src, dst, tasks)
+        steps.done("copy totalseg_raw")
 
         # The CT, on the grid recorded by Stage 1 (needed to save masks with its exact affine/header)
         inp = stage1_inputs.load_stage1_inputs(cfg, case, src, [])
         raw_dirs = {t: dst / "totalseg_raw" / t for t in tasks}
+        steps.done("find CT")
 
         # Derived masks, then QC 2, then the QC 1 checks that need masks (same code as run_stage1.py)
         written = masks.build_stage1_masks(inp.ct, raw_dirs, dst)
+        steps.done("derived masks")
         qc2 = qc2_masks.run_qc2(dst, inp.ct, cfg["qc2"], totalseg_runner.expected_outputs(cfg["totalseg"]))
         qc2_masks.save_qc2(qc2, dst)
         qc1 = json.loads((dst / "qc1.json").read_text())
         qc1.pop("needs_masks", None)
         qc1["flags"] = [f for f in qc1["flags"] if f.get("check") not in MASK_CHECK_FLAGS]
         qc1 = qc1_input.run_mask_checks(cfg, inp.ct, dst, qc1)
+        steps.done("5 QC 2 + QC 1 mask checks")
 
         # Summary + done marker (written last). Device/fast/roi_subset describe the TotalSegmentator
         # run that made totalseg_raw, so they are copied from the old record.
         result = summary.write_case_summary(case, dst, old_done.get("device"), old_done.get("fast"),
                                             time.time() - t0, qc1, qc2, written,
-                                            old_done.get("use_roi_subset", True))
+                                            old_done.get("use_roi_subset", True), steps)
         result["rebuilt_from"] = {"case_dir": str(src), "time": time.strftime("%Y-%m-%d %H:%M:%S"),
                                   "tasks_copied": tasks, "ct_nifti": str(inp.ct_path), "ct_found_by": inp.ct_found_by,
                                   "totalseg_versions": old_done.get("versions")}
         (dst / "stage1_done.json").write_text(json.dumps(result, indent=2))
+        steps.done("6 summary")
         log.info("[%s/%s] rebuilt in %.0f s, QC 1 %s, QC 2 %s", case.dataset, case.case_id, result["seconds"],
                  "passed" if qc1["passed"] else f"{len(qc1['flags'])} flag(s)",
                  "passed" if qc2["passed"] else f"{len(qc2['technical_flags'])} technical / "

@@ -1,8 +1,8 @@
 """Step 6 - Record results: case folders, logs, the "done" marker and the summary table.
 
 What: decides where a case's results go, whether it is already finished (so a crashed
-      batch can resume), keeps a per-case log, writes stage1_done.json, and appends one
-      row per case to results/stage1_summary.csv.
+      batch can resume), keeps a per-case log, logs when each step finishes (StepTimer),
+      writes stage1_done.json, and appends one row per case to results/stage1_summary.csv.
 Why:  long batch runs (30 min per case on a laptop) must be resumable and traceable:
       every result should say which software made it and whether QC raised flags.
 In:   the case, the QC 1 and QC 2 results, the list of masks written, software versions.
@@ -23,6 +23,8 @@ from pathlib import Path
 from . import totalseg_runner
 from .prepare import Case
 
+log = logging.getLogger(__name__)
+
 SUMMARY_COLUMNS = ["time", "dataset", "case_id", "status", "seconds", "device", "fast", "qc2_passed",
                    "lung_whole_ml", "vessels_combined_ml", "qc2_flags", "error",
                    # added with QC 1 / QC 2 flag types (appended so existing columns keep their position)
@@ -35,6 +37,34 @@ LIST_COLUMNS = ["qc2_flags", "qc1_flags", "qc2_technical_flags", "qc2_quality_fl
 # Older summary CSVs used "qc_" for the QC 2 columns; they are renamed when the header is upgraded.
 OLD_COLUMN_NAMES = {"qc_passed": "qc2_passed", "qc_flags": "qc2_flags", "qc_needs_rerun": "qc2_needs_rerun",
                     "qc_technical_flags": "qc2_technical_flags", "qc_quality_flags": "qc2_quality_flags"}
+
+
+# ----------------------------------------------------------------------------
+# Step times
+# ----------------------------------------------------------------------------
+class StepTimer:
+    """Logs the clock time when each step of a case finishes and how long it took.
+
+    Why: every log line already has a timestamp, but a case's steps take from seconds (masks) to
+    half an hour (TotalSegmentator); one explicit line per finished step makes it easy to see where
+    the time goes and where a crashed case stopped. The times also go into stage1_done.json
+    (step_finished, step_seconds) for the steps before the done marker is written.
+    """
+
+    def __init__(self) -> None:
+        self._last = time.time()
+        self.finished: dict[str, str] = {}
+        self.seconds: dict[str, float] = {}
+
+    def done(self, step: str) -> None:
+        now = time.time()
+        self.finished[step] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))
+        self.seconds[step] = round(now - self._last, 1)
+        self._last = now
+        log.info("  step %s finished at %s (took %.1f s)", step, self.finished[step][11:], self.seconds[step])
+
+    def record(self) -> dict:
+        return {"step_finished": dict(self.finished), "step_seconds": dict(self.seconds)}
 
 
 # ----------------------------------------------------------------------------
@@ -105,7 +135,8 @@ def _mask_volume(qc2: dict, name: str) -> float | None:
 
 
 def write_case_summary(case: Case, case_dir: Path, device: str, fast: bool, seconds: float,
-                       qc1: dict, qc2: dict, written: dict, use_roi_subset: bool = True) -> dict:
+                       qc1: dict, qc2: dict, written: dict, use_roi_subset: bool = True,
+                       steps: StepTimer | None = None) -> dict:
     """Build the case summary and save it as stage1_done.json.
 
     Written last: if anything before this failed, the case is not marked done and is retried.
@@ -124,6 +155,8 @@ def write_case_summary(case: Case, case_dir: Path, device: str, fast: bool, seco
         "vessels_combined_ml": _mask_volume(qc2, "vessels_combined"),
         "vessels_combined_in_lung_ml": qc2.get("vessel_volume_in_lung_ml", {}).get("vessels_combined"),
         "masks": written, "versions": totalseg_runner.software_versions(),
+        # When each step finished and how long it took (step 6 itself is only in the log).
+        **(steps.record() if steps else {}),
     }
     (case_dir / "stage1_done.json").write_text(json.dumps(summary, indent=2))
     return summary

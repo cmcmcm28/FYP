@@ -213,6 +213,13 @@ to `results/stage1_summary.csv`, and keeps the per-case log and the run log.
 **Why.** A batch of 30-minute cases must be able to resume after a crash. Finished cases are
 skipped, and failed cases are retried on the next run.
 
+**Step times.** After each step, the case log and the run log get one line such as
+`step 3+4 TotalSegmentator finished at 14:02:31 (took 1043.2 s)` (`summary.StepTimer`). The same
+times go into `stage1_done.json` as `step_finished` (clock time) and `step_seconds` for steps 1 to 5;
+step 6 writes that file, so its own line is only in the log. `rebuild_stage1_masks.py` logs its steps
+the same way. Example (HiPaS 107 on the laptop, TotalSegmentator output already there): QC 1 8 s,
+derived masks 39 s, QC 2 + QC 1 mask checks 105 s.
+
 ---
 
 ## 4. What each output file is
@@ -228,7 +235,8 @@ results/<dataset>/<case_id>/
     qc2.json             QC 2, everything (incl. technical_flags, quality_flags, needs_rerun, task_outputs)
     qc2.csv              QC 2, one row per mask (opens in Excel)
     stage1.log           what happened for this case
-    stage1_done.json     written last: time, QC 1 + QC 2 results, mask list, software versions
+    stage1_done.json     written last: time, QC 1 + QC 2 results, mask list, software versions,
+                         step_finished / step_seconds (when each step finished, how long it took)
 converted_root/hipas/<id>/
     ct.nii.gz, gt_artery.nii.gz, gt_vein.nii.gz     NIfTI copies of the HiPaS .npz files
 results/stage1_summary.csv     one row per processed case (columns below)

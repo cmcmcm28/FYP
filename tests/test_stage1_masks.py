@@ -10,6 +10,7 @@ Run from the project root:   python tests/test_stage1_masks.py      (or: python 
    the plain lung mask is reported; the "% of lung volume" check uses that inside-lung volume.
 5. The summary table gets vessels_combined_in_lung_ml as its last column.
 6. lung_vessels_LEGACY is gone from the configs and from QC 2's task bookkeeping.
+7. StepTimer: one finish time and duration per step, in order, ready for stage1_done.json.
 """
 from __future__ import annotations
 
@@ -147,6 +148,18 @@ def test_legacy_gone_from_configs_and_qc2():
         assert "min_vessel_inside_lung" not in cfg["qc2"], name
     for m in ("vessels_combined", "airway", "totalseg_lung_arteries", "lung_whole"):
         assert "lung_vessels_LEGACY" not in qc2_masks.source_tasks(m), m
+
+
+def test_step_timer_records_each_step():
+    import time as _time
+    t = summary.StepTimer()
+    t.done("1 prepare")
+    _time.sleep(0.15)
+    t.done("2 QC 1")
+    rec = t.record()
+    assert list(rec["step_finished"]) == ["1 prepare", "2 QC 1"]
+    assert rec["step_seconds"]["2 QC 1"] >= 0.1, rec
+    assert len(rec["step_finished"]["2 QC 1"]) == len("2026-12-25 17:00:00")
 
 
 if __name__ == "__main__":
