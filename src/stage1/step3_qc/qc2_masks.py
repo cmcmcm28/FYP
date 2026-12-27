@@ -1,4 +1,4 @@
-"""Step 5 - QC 2: quality checks on the saved masks (after segmentation).
+"""Stage 1, QC (step 5 of scripts/run_stage1.py) - QC 2: checks on the saved TotalSegmentator masks.
 
 What: did every TotalSegmentator task write all its outputs? For every mask: same grid as
       the CT, empty or not, binary, volume, number of connected pieces; then case-level
@@ -8,10 +8,10 @@ What: did every TotalSegmentator task write all its outputs? For every mask: sam
       Every flag is one of two types, decided by its cause:
         technical -> the run went wrong (output missing, a whole task empty, wrong grid): RERUN;
         quality   -> technically valid but poor/implausible mask: record it, pass it on, never rerun.
-Why:  to catch broken or implausible segmentations before later stages use them.
+Why:  to catch broken or implausible segmentations before later steps use them.
       Checks only READ masks and raise flags; they never change a mask. Checks run on
       the files as saved on disk (not in-memory arrays), so they test exactly what will
-      be opened in Slicer or by later stages.
+      be opened in Slicer or by later steps.
 In:   results/<dataset>/<case>/masks/ and candidate_av/; the CT; the "qc2" config block.
 Out:  qc2.json (everything) and qc2.csv (one row per mask) in the case folder.
 """

@@ -1,10 +1,10 @@
-"""Derived masks - combine TotalSegmentator outputs into the Stage 1 masks.
+"""Derived masks - combine TotalSegmentator outputs into lung, airway and vessel masks.
 
 What: copies the lobes and central structures, builds left/right/whole lung as unions of
       lobes, airway = trachea + bronchi (lumen), and the combined lung-vessel mask
       (arteries + veins); keeps the lung_vessels model's artery/vein/airway output separately
-      as a candidate for the later A/V stage.
-Why:  later stages need whole-lung, airway and vessel masks, not 20 separate model classes.
+      as one of the artery/vein candidates compared in Stage 2.
+Why:  the later steps (Frangi, QC, Stage 2) need whole-lung, airway and vessel masks, not 20 separate model classes.
       Every mask is re-saved with the CT's own affine and header (io.save_mask_like), so all
       outputs overlay the CT exactly in 3D Slicer, whatever header TotalSegmentator wrote.
 In:   the CT image; {task: raw output folder} from totalseg_runner.run_all_tasks.
@@ -18,7 +18,7 @@ from pathlib import Path
 import nibabel as nib
 import numpy as np
 
-from . import io
+from src.common import io
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ def union(arrays: list[np.ndarray | None]) -> np.ndarray | None:
 
 
 def build_stage1_masks(ct: nib.Nifti1Image, raw_dirs: dict[str, Path], case_dir: Path) -> dict:
-    """Create all Stage 1 masks for one case.
+    """Create all TotalSegmentator-based masks for one case.
 
     raw_dirs maps TotalSegmentator task name -> its raw output folder
     (keys: "total" and "lung_vessels").
@@ -87,7 +87,7 @@ def build_stage1_masks(ct: nib.Nifti1Image, raw_dirs: dict[str, Path], case_dir:
     # Airway = trachea (total task) + lung_airways (lung_vessels task). Both include the trachea,
     # but the "total" model marks it more fully; lung_airways follows the bronchi down into the
     # lungs. The union keeps both, counting the overlap once. Only the lumen (the air inside) is
-    # used: lung_airways_wall is NOT added, because a later stage (Frangi) treats the airway as the
+    # used: lung_airways_wall is NOT added, because the Frangi method (frangi.py) treats the airway as the
     # lumen and handles the wall itself (see configs/default.yaml, frangi.airway_exclusion).
     new = raw_dirs.get("lung_vessels")
     lung_airways = load_class(new, "lung_airways", ct) if new else None

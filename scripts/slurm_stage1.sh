@@ -1,5 +1,5 @@
 #!/bin/bash
-# SLURM template for Stage 1: one job (or one array task) = one CT case.
+# SLURM template for run_stage1.py (Stage 1, method 1 of 3: preparation + TotalSegmentator + QC): one job (or one array task) = one CT case.
 # TEMPLATE: partition, GPU request syntax, module names and paths depend on your
 # university cluster. Check its documentation and edit the lines marked TODO.
 #

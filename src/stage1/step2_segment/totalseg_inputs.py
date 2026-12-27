@@ -1,16 +1,20 @@
-"""Shared by the stages after Stage 1 - find and check a case's Stage 1 inputs.
+"""Shared by the Frangi and Simple_AV_seg methods - find and check a case's TotalSegmentator results.
 
-What: checks that Stage 1 finished for a case (stage1_done.json) and that the masks a later
-      stage needs exist; finds the case's NIfTI CT even when ct_metadata.json was written on
+In this file "Stage 1 done" / "Stage 1 masks" (names, messages, stage1_done.json) mean the
+TotalSegmentator part of Stage 1, i.e. scripts/run_stage1.py. The wording is older than the
+current stage definition and is kept because result files and logs use it.
+
+What: checks that run_stage1.py finished for a case (stage1_done.json) and that the masks the
+      method needs exist; finds the case's NIfTI CT even when ct_metadata.json was written on
       another machine (e.g. UM DICC paths read on the laptop).
-Why:  Stage 2 methods (Frangi, Simple_AV_seg) must run only on cases whose Stage 1 masks are
+Why:  Frangi and Simple_AV_seg must run only on cases whose TotalSegmentator masks are
       complete, and on exactly the same CT grid. ct_metadata.json stores ABSOLUTE paths, which
       break when results are copied between DICC and the laptop. The CT is found in this order:
         1. the stored path, if it exists on this machine;
         2. the stored path with a known root swapped for the local one (config "path_map");
         3. rebuilt from the raw data with prepare.prepare_case (for HiPaS this writes the NIfTI
            copy into converted_root), then checked: shape and affine must match ct_metadata.json.
-      Stage 1 itself is not changed.
+      The TotalSegmentator results themselves are not changed.
 In:   results/<dataset>/<case>/ct_metadata.json, stage1_done.json, masks/*.nii.gz; config.
 Out:  a Stage1Inputs record (CT image, its path, how it was found, Stage 1 info). Writes nothing,
       except the NIfTI copy that prepare.prepare_case makes in converted_root in case 3.
@@ -25,7 +29,8 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import nibabel as nib
 import numpy as np
 
-from . import io, prepare
+from src.common import io
+from src.stage1.step1_prepare import prepare
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +48,7 @@ class Stage1Inputs:
 
 
 class Stage1NotReady(RuntimeError):
-    """Stage 1 is not finished for this case, or a mask a later stage needs is missing."""
+    """Stage 1 is not finished for this case, or a mask the method needs is missing."""
 
 
 def _remap(stored: str, path_map: dict, project_root: Path) -> Path | None:

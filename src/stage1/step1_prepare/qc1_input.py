@@ -1,4 +1,4 @@
-"""Step 2 - QC 1: checks on the prepared CT and ground-truth labels.
+"""Stage 1, prepare (step 2 of scripts/run_stage1.py) - QC 1: checks on the prepared CT and ground-truth labels.
 
 What: checks that the prepared CT is in Hounsfield units (HU), has a plausible voxel
       spacing that matches its source, has the expected orientation, and that every
@@ -28,8 +28,8 @@ from pathlib import Path
 import nibabel as nib
 import numpy as np
 
-from . import io
-from .prepare import Case, load_spacing_table
+from src.common import io
+from src.stage1.step1_prepare.prepare import Case, load_spacing_table
 
 log = logging.getLogger(__name__)
 

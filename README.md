@@ -1,19 +1,24 @@
-# FYP pulmonary vessel pipeline: Stage 1 (anatomical masks) and Stage 2 (vessel methods)
+# FYP pulmonary vessel pipeline: Stage 1 (vessel masks) and Stage 2 (validation and measurement)
 
-Stage 1 prepares chest CT data and builds anatomical masks with
-[TotalSegmentator](https://github.com/wasserth/TotalSegmentator): lung lobes, left/right/whole lung,
-airway, central vessels/heart, and a combined lung-vessel mask. These masks are the inputs for the
-later stages (Frangi baseline, artery/vein separation, evaluation).
+* **Stage 1: CT in, checked vessel masks out.** It prepares and checks the CT (QC 1), runs three
+  segmentation methods, and checks their masks (QC 2). The methods are
+  [TotalSegmentator](https://github.com/wasserth/TotalSegmentator) (lungs, airway, heart, vessels),
+  Frangi vesselness, and Simple_AV_seg (artery/vein). TotalSegmentator runs first, because the other
+  two use its masks.
+* **Stage 2: masks in, scores and measurements out** (not implemented yet). It will validate the masks
+  against expert labels, and measure TBV, BV5 and PA/aorta.
 
 ```
 Pipeline/                     (= "fyp/")
-├── src/          one file per Stage 1 step: prepare.py, qc1_input.py, totalseg_runner.py, masks.py,
-│                 qc2_masks.py, summary.py; shared helpers: io.py, config.py, viz.py
-│                 Stage 2: stage1_inputs.py, frangi.py, qc_stage2.py, stage2_records.py
-│                 av_separation.py (Simple_AV_seg); evaluation.py  <- placeholder
+├── src/          the code; one line per file in src/README.md
+│   ├── common/   used by both stages: config.py, io.py, summary.py, method_records.py, viz.py
+│   ├── stage1/   step1_prepare/  prepare.py, qc1_input.py
+│   │             step2_segment/  totalseg_runner.py, masks.py, totalseg_inputs.py, frangi.py, av_separation.py
+│   │             step3_qc/       qc2_masks.py, qc2_methods.py
+│   └── stage2/   step4_validate/ evaluation.py (placeholder), step5_measure/ (empty for now)
 ├── scripts/      inspect_data.py, run_stage1.py, slurm_stage1.sh, run_frangi.py,
 │                 run_av_seg.py, slurm_av_seg.sh, download_avseg.sh, check_avseg_install.sh,
-│                 compare_frangi_gt.py, compare_masks.py (Stage 1 old-vs-new mask check),
+│                 compare_frangi_gt.py, compare_masks.py (old-vs-new mask check),
 │                 rebuild_stage1_masks.py (masks + QC from saved totalseg_raw, new folder)
 ├── tests/        test_stage1_masks.py, test_frangi.py, test_av_separation.py (CPU; python tests/<file>),
 │                 avseg_equivalence.py (GPU: wrapper vs the author's code)
@@ -26,6 +31,16 @@ Pipeline/                     (= "fyp/")
 
 The raw data folder (`E:/FYP/Dataset`, set as `raw_root` in `configs/default.yaml`) is **read-only**:
 nothing writes inside it.
+
+### Older names that were kept
+Frangi and Simple_AV_seg used to be called "Stage 2". Scripts, config keys, output files and results
+folders keep their names, because the DICC jobs and existing results depend on them:
+
+| The name "stage1" in | covers |
+|---|---|
+| `run_stage1.py`, `rebuild_stage1_masks.py`, `slurm_stage1.sh`, `STEP=stage1`, `stage1_done.json`, `stage1_summary.csv`, `stage1*.log`, messages such as "Stage 1 not done" | only the first part of Stage 1: preparation, QC 1, **TotalSegmentator**, QC 2 on its masks |
+| `qc_stage2` (config key) | QC 2 of the Frangi and Simple_AV_seg masks, now part of Stage 1 |
+| the step numbers 1 to 6 in `run_stage1.py`, its log and `stage1_done.json` | that script's own steps, not the folders `step1_prepare` to `step5_measure` |
 
 ## Data notes (from the inspection step)
 
@@ -124,26 +139,28 @@ python scripts/rebuild_stage1_masks.py --dataset all --results-root results_lung
 A failed case is logged (`results/logs/`, `results/stage1_summary.csv`) and the batch carries on.
 The failed case is not marked done, so the next run retries it.
 
-## What Stage 1 does (per case)
+## What `run_stage1.py` does (per case)
+
+This is Stage 1 up to the TotalSegmentator masks and their QC. Frangi and Simple_AV_seg follow below.
 
 A plain-language walk-through of the code is in [`docs/stage1_code_guide.md`](docs/stage1_code_guide.md).
 
 1. **Prepare.** PARSE is used directly. HiPaS `.npz` is converted to NIfTI with spacing from the table.
-   **QC 1** (`src/qc1_input.py` → `qc1.json`) then checks spacing (vs. source), orientation, HU range, and that
+   **QC 1** (`src/stage1/step1_prepare/qc1_input.py` → `qc1.json`) then checks spacing (vs. source), orientation, HU range, and that
    each label is on the CT grid; a QC 1 flag points back to preparation. Label *alignment* is not
    checked here: it was checked before the pipeline (`docs/HANDOFF_label_alignment.md`).
 2. **TotalSegmentator `total`** with `roi_subset` = 5 lobes, trachea, heart, pulmonary_vein, aorta,
    superior_vena_cava. Names are checked against the installed version. (2.18.0 has **no
    `pulmonary_artery`** class in `total`.)
 3. **`lung_vessels`** produces `lung_airways`, `lung_airways_wall`, `lung_arteries` and `lung_veins`.
-   All four are kept in `candidate_av/` (the artery/vein pair is one candidate method for the later
-   artery/vein stage). The older `lung_vessels_LEGACY` model is no longer used (agreed with the
+   All four are kept in `candidate_av/` (the artery/vein pair is one candidate method for the
+   artery/vein comparison in Stage 2). The older `lung_vessels_LEGACY` model is no longer used (agreed with the
    supervisor; reasons in `docs/stage1_code_guide.md`; old code under the git tag `before-legacy-removal`).
 4. **Derived masks:** whole lung = union of 5 lobes; left = 2 left lobes; right = 3 right lobes;
    airway = trachea ∪ lung_airways (lumen, not the wall); vessels_combined = lung_arteries ∪ lung_veins
    (arteries + veins together, including the central vessels outside the lung).
 5. **Saving.** Every mask is saved with the **CT's own affine and header**.
-6. **QC 2** (`src/qc2_masks.py` → `qc2.json`, `qc2.csv`), run on the saved mask files:
+6. **QC 2** (`src/stage1/step3_qc/qc2_masks.py` → `qc2.json`, `qc2.csv`), run on the saved mask files:
    * per-mask checks: geometry matches the CT, values are binary, voxel count, volume (mL), empty;
    * connected components for the lung and vessel masks;
    * flags for: lung volume outside 1.5–9 L, right/left ratio outside 0.7–1.8, more than one sizeable
@@ -186,15 +203,15 @@ results/stage1_summary.csv        one row per processed case
    Segmentations module, **Show 3D** renders the lungs, airway and vessels.
 4. Ground truth for HiPaS is in `data_converted/hipas/<id>/gt_artery.nii.gz` and `gt_vein.nii.gz`.
 
-## Stage 2a: Frangi vesselness (CPU)
+## Stage 1, method 2 of 3: Frangi vesselness (CPU)
 
-A classical, training-free vessel filter run on the CT inside the Stage 1 lung mask, with the
+A classical, training-free vessel filter run on the CT inside the TotalSegmentator lung mask, with the
 airway walls removed. The mask contains **arteries and veins together**. Plain-language guide:
-[`docs/stage2_code_guide.md`](docs/stage2_code_guide.md).
+[`docs/stage1_methods_guide.md`](docs/stage1_methods_guide.md).
 
 ```powershell
 python tests/test_frangi.py                                        # synthetic checks, ~15 s
-python scripts/run_frangi.py --dataset hipas --case 107            # needs Stage 1 done for the case
+python scripts/run_frangi.py --dataset hipas --case 107            # needs run_stage1.py done for the case
 python scripts/run_frangi.py --dataset hipas --case 107 --mode skimage   # plain skimage, for comparison
 python scripts/run_frangi.py --dataset hipas --case 107 --rethreshold --threshold 0.15   # no re-filtering
 python scripts/run_frangi.py --dataset hipas --case 107 --rethreshold --airway-exclusion dilate --airway-dilation-mm 1
@@ -212,10 +229,10 @@ python scripts/run_frangi.py --dataset hipas --case 107 --rethreshold --airway-e
 * Results copied from UM DICC: stored CT paths are mapped with `path_map` in the config, or the CT is
   rebuilt from the raw data and checked against `ct_metadata.json`.
 
-## Stage 2b: Simple_AV_seg artery/vein separation (GPU, UM DICC)
+## Stage 1, method 3 of 3: Simple_AV_seg artery/vein separation (GPU, UM DICC)
 
 Runs the published Simple_AV_seg networks (unofficial HiPaS implementation) unchanged and maps the
-result back onto the CT grid. Guide: [`docs/stage2_code_guide.md`](docs/stage2_code_guide.md), section 8.
+result back onto the CT grid. Guide: [`docs/stage1_methods_guide.md`](docs/stage1_methods_guide.md), section 8.
 
 ```bash
 bash scripts/check_avseg_install.sh          # dry run first: would MONAI change torch/numpy/nibabel?
@@ -230,6 +247,7 @@ sbatch --export=ALL,CASE=107 scripts/slurm_av_seg.sh           # one case
 * RED-CNN denoising is on by default; `--no-red-cnn` writes to `av/simple_av_seg_no_redcnn/`.
 * Needs a CUDA GPU; without one it stops with a message (no CPU path).
 
-## Later stages (not implemented)
+## Stage 2 (not implemented yet)
 
-* `src/evaluation.py`: comparison with ground truth (watch the HiPaS/PARSE duplicates).
+* `src/stage2/step4_validate/evaluation.py`: comparison with ground truth (watch the HiPaS/PARSE duplicates).
+* `src/stage2/step5_measure/`: TBV, BV5 and PA/aorta measurements.

@@ -1,13 +1,14 @@
-"""Stage 2a runner: Frangi vesselness (arteries + veins together) for every case done by Stage 1.
+"""Stage 1 runner, method 2 of 3: Frangi vesselness (arteries + veins together), for every case that
+scripts/run_stage1.py (TotalSegmentator) has finished.
 
 Read this file top to bottom: main() is the batch (config -> cases -> loop) and process_case()
-is the list of steps for one case. Each step lives in src/:
-    1 stage1_inputs.py  Stage 1 done? lung/airway masks there? find the CT (path_map / rebuild)
-    2 frangi.py         crop, HU window, isotropic resampling, vesselness, back to the CT grid
-    3 frangi.py         binary mask: threshold, inside the lung, outside the airway exclusion zone
-                        (airway_exclusion: none | dilate | model_wall, see configs/default.yaml)
-    4 qc_stage2.py      QC: technical (rerun) vs quality flags. Never stops the run, never edits a mask.
-    5 stage2_records.py frangi_done.json (written last), results/frangi_summary.csv
+is the list of steps for one case. Each step lives in src/common/ or src/stage1/:
+    1 totalseg_inputs.py run_stage1.py done? lung/airway masks there? find the CT (path_map / rebuild)
+    2 frangi.py          crop, HU window, isotropic resampling, vesselness, back to the CT grid
+    3 frangi.py          binary mask: threshold, inside the lung, outside the airway exclusion zone
+                         (airway_exclusion: none | dilate | model_wall, see configs/default.yaml)
+    4 qc2_methods.py     QC: technical (rerun) vs quality flags. Never stops the run, never edits a mask.
+    5 method_records.py  frangi_done.json (written last), results/frangi_summary.csv
 Runs on the CPU. Settings: "frangi" block of the config (PROVISIONAL values marked there).
 
 Examples (run from the project root, with the venv active):
@@ -38,8 +39,11 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # project root, so `src` is a package
-from src import frangi, io, prepare, qc_stage2, stage1_inputs, stage2_records, summary
-from src.config import apply_overrides, load_config
+from src.common import io, method_records, summary
+from src.common.config import apply_overrides, load_config
+from src.stage1.step1_prepare import prepare
+from src.stage1.step2_segment import frangi, totalseg_inputs
+from src.stage1.step3_qc import qc2_methods
 
 log = logging.getLogger("run_frangi")
 
@@ -81,25 +85,25 @@ def parse_args() -> argparse.Namespace:
 # ----------------------------------------------------------------------------
 # Steps shared by a full run and a re-threshold
 # ----------------------------------------------------------------------------
-def make_mask_and_qc(cfg: dict, inp: stage1_inputs.Stage1Inputs, out_dir: Path, vesselness: np.ndarray,
+def make_mask_and_qc(cfg: dict, inp: totalseg_inputs.Stage1Inputs, out_dir: Path, vesselness: np.ndarray,
                      st: frangi.FrangiSettings) -> dict:
     """Steps 3 + 4: binary mask (threshold, lung, airway exclusion), saved; then QC on the saved files."""
     spacing = np.asarray(inp.ct.header.get_zooms()[:3], float)
-    lung = stage1_inputs.load_mask(inp.case_dir, "lung_whole", inp.ct)
-    wall = (stage1_inputs.load_mask(inp.case_dir, frangi.WALL_MASK, inp.ct)
+    lung = totalseg_inputs.load_mask(inp.case_dir, "lung_whole", inp.ct)
+    wall = (totalseg_inputs.load_mask(inp.case_dir, frangi.WALL_MASK, inp.ct)
             if st.airway_exclusion == "model_wall" else None)
-    excluded = frangi.exclusion_zone(st.airway_exclusion, stage1_inputs.load_mask(inp.case_dir, "airway", inp.ct),
+    excluded = frangi.exclusion_zone(st.airway_exclusion, totalseg_inputs.load_mask(inp.case_dir, "airway", inp.ct),
                                      spacing, st.airway_dilation_mm, wall)
     io.save_mask_like(excluded, inp.ct, out_dir / f"{EXCLUDED_NAME}.nii.gz")
     io.save_mask_like(frangi.binary_mask(vesselness, lung, excluded, st.threshold), inp.ct,
                       out_dir / f"{MASK_NAME}.nii.gz")
-    qc = qc_stage2.run_qc(out_dir, inp.case_dir, inp.ct, [MASK_NAME], {MAP_NAME: (0.0, 1.0)}, cfg["qc_stage2"],
+    qc = qc2_methods.run_qc(out_dir, inp.case_dir, inp.ct, [MASK_NAME], {MAP_NAME: (0.0, 1.0)}, cfg["qc_stage2"],
                           cfg["qc_stage2"]["frangi_percent_of_lung"], flag_outside_lung=True)
-    qc_stage2.save_qc(qc, out_dir)
+    qc2_methods.save_qc(qc, out_dir)
     return qc
 
 
-def case_record(case: prepare.Case, inp: stage1_inputs.Stage1Inputs, st: frangi.FrangiSettings, qc: dict,
+def case_record(case: prepare.Case, inp: totalseg_inputs.Stage1Inputs, st: frangi.FrangiSettings, qc: dict,
                 seconds: float, processing: dict, out_dir: Path, history: list | None = None) -> dict:
     """Everything needed to trace the result: settings, inputs, QC, versions. Saved as frangi_done.json."""
     mask = next((r for r in qc["files"] if r["file"] == MASK_NAME), {})
@@ -121,7 +125,7 @@ def case_record(case: prepare.Case, inp: stage1_inputs.Stage1Inputs, st: frangi.
         "qc_technical_flags": qc["technical_flags"], "qc_quality_flags": qc["quality_flags"],
         "outputs": {n: str(out_dir / f"{n}.nii.gz") for n in (MAP_NAME, MASK_NAME, EXCLUDED_NAME)},
         "rethreshold_history": history or [],
-        "versions": stage2_records.base_versions(),
+        "versions": method_records.base_versions(),
     }
 
 
@@ -132,23 +136,23 @@ def process_case(cfg: dict, case: prepare.Case, st: frangi.FrangiSettings, overw
     """Frangi for one case (one mode). Returns its record (also saved as frangi_done.json)."""
     case_dir = summary.case_dir_for(cfg, case)
     out_dir = case_dir / frangi.output_folder(st)
-    if stage2_records.is_done(out_dir, DONE_NAME) and not overwrite:
+    if method_records.is_done(out_dir, DONE_NAME) and not overwrite:
         log.info("[%s/%s] frangi %s already done, skipping", case.dataset, case.case_id, st.mode)
-        return stage2_records.load_done(out_dir, DONE_NAME)
-    stage2_records.start_out_dir(out_dir, overwrite)
+        return method_records.load_done(out_dir, DONE_NAME)
+    method_records.start_out_dir(out_dir, overwrite)
 
     with summary.case_log(out_dir, "frangi"):
         t0 = time.time()
         log.info("[%s/%s] frangi start (mode=%s, gamma=%s, threshold=%s)", case.dataset, case.case_id,
                  st.mode, st.gamma, st.threshold)
 
-        # 1. Stage 1 inputs: done marker, masks, CT on the Stage 1 grid
-        inp = stage1_inputs.load_stage1_inputs(cfg, case, case_dir, required_masks(st))
+        # 1. TotalSegmentator results: done marker, masks, CT on the same grid
+        inp = totalseg_inputs.load_stage1_inputs(cfg, case, case_dir, required_masks(st))
         spacing = np.asarray(inp.ct.header.get_zooms()[:3], float)
         ct = np.asanyarray(inp.ct.dataobj)  # HU, as stored (int16 for HiPaS)
 
         # 2. Vesselness (crop -> HU window -> isotropic -> filter -> back to the CT grid), saved before masking
-        lung = stage1_inputs.load_mask(case_dir, "lung_whole", inp.ct)
+        lung = totalseg_inputs.load_mask(case_dir, "lung_whole", inp.ct)
         vesselness, processing = frangi.compute_vesselness(ct, spacing, lung, st)
         del ct, lung
         io.save_float_like(vesselness, inp.ct, out_dir / f"{MAP_NAME}.nii.gz")
@@ -159,7 +163,7 @@ def process_case(cfg: dict, case: prepare.Case, st: frangi.FrangiSettings, overw
 
         # 5. Done marker (written last)
         record = case_record(case, inp, st, qc, time.time() - t0, processing, out_dir)
-        stage2_records.write_done(out_dir, DONE_NAME, record)
+        method_records.write_done(out_dir, DONE_NAME, record)
         log.info("[%s/%s] frangi %s done in %.0f s: %s mL (%s%% of lung), QC %s", case.dataset, case.case_id,
                  st.mode, record["seconds"], record["vessels_ml"], record["percent_of_lung"],
                  "passed" if qc["passed"] else f"{len(qc['technical_flags'])} technical (rerun) / "
@@ -168,7 +172,7 @@ def process_case(cfg: dict, case: prepare.Case, st: frangi.FrangiSettings, overw
 
 
 def required_masks(st: frangi.FrangiSettings) -> list[str]:
-    """Stage 1 masks this run reads (the airway-wall mask only for airway_exclusion = model_wall)."""
+    """TotalSegmentator masks this run reads (the airway-wall mask only for airway_exclusion = model_wall)."""
     return ["lung_whole", "airway"] + ([frangi.WALL_MASK] if st.airway_exclusion == "model_wall" else [])
 
 
@@ -178,9 +182,9 @@ def rethreshold_case(cfg: dict, case: prepare.Case, st: frangi.FrangiSettings) -
     The filter is not run again; the previous threshold is kept in rethreshold_history."""
     case_dir = summary.case_dir_for(cfg, case)
     out_dir = case_dir / frangi.output_folder(st)
-    if not stage2_records.is_done(out_dir, DONE_NAME):
+    if not method_records.is_done(out_dir, DONE_NAME):
         raise FileNotFoundError(f"no finished frangi {st.mode} run in {out_dir}: run without --rethreshold first")
-    old = stage2_records.load_done(out_dir, DONE_NAME)
+    old = method_records.load_done(out_dir, DONE_NAME)
     # These settings made the saved map; re-thresholding cannot change them, so the record keeps
     # the saved map's values (with a warning if the config has changed since).
     for key in ("gamma", "sigmas_mm", "hu_window", "alpha", "beta"):
@@ -196,7 +200,7 @@ def rethreshold_case(cfg: dict, case: prepare.Case, st: frangi.FrangiSettings) -
         log.info("[%s/%s] frangi %s re-threshold: threshold %s -> %s, airway exclusion %s (%s mm) -> %s (%s mm)",
                  case.dataset, case.case_id, st.mode, old["threshold"], st.threshold, old_exclusion,
                  old["airway_dilation_mm"], st.airway_exclusion, st.airway_dilation_mm)
-        inp = stage1_inputs.load_stage1_inputs(cfg, case, case_dir, required_masks(st))
+        inp = totalseg_inputs.load_stage1_inputs(cfg, case, case_dir, required_masks(st))
         vesselness = np.asanyarray(io.load_nifti(out_dir / f"{MAP_NAME}.nii.gz").dataobj).astype(np.float32)
         qc = make_mask_and_qc(cfg, inp, out_dir, vesselness, st)
         history = old.get("rethreshold_history", []) + [{
@@ -204,7 +208,7 @@ def rethreshold_case(cfg: dict, case: prepare.Case, st: frangi.FrangiSettings) -
             "previous_airway_exclusion": old_exclusion, "previous_airway_dilation_mm": old["airway_dilation_mm"], "previous_vessels_ml": old["vessels_ml"]}]
         record = case_record(case, inp, st, qc, old["seconds"], old["processing"], out_dir, history)
         record["status"] = "rethresholded"
-        stage2_records.write_done(out_dir, DONE_NAME, record)
+        method_records.write_done(out_dir, DONE_NAME, record)
         log.info("[%s/%s] re-threshold done in %.0f s: %s mL", case.dataset, case.case_id, time.time() - t0,
                  record["vessels_ml"])
         return record
@@ -228,14 +232,14 @@ def main() -> None:
         for i, c in enumerate(cases):
             cdir = summary.case_dir_for(cfg, c)
             state = " ".join(f"{m}:done" for m in frangi.MODES
-                             if stage2_records.is_done(cdir / frangi.OUTPUT_FOLDERS[m], DONE_NAME))
+                             if method_records.is_done(cdir / frangi.OUTPUT_FOLDERS[m], DONE_NAME))
             print(f"{i:4d}  {c.dataset:10} {c.case_id:10} {'stage1:done' if summary.is_done(cfg, c) else '':12} {state}")
         return
 
     overwrite = cfg["run"]["overwrite"] if args.overwrite is None else args.overwrite
     results_root = cfg["paths"]["results_root"]
     log_file = summary.setup_run_logging(results_root, "frangi")
-    log.info("software versions: %s", json.dumps(stage2_records.base_versions()))
+    log.info("software versions: %s", json.dumps(method_records.base_versions()))
     log.info("results_root: %s | %d case(s) | modes=%s overwrite=%s rethreshold=%s", results_root, len(cases),
              modes, overwrite, args.rethreshold)
 
@@ -249,20 +253,20 @@ def main() -> None:
         for case in cases:
             st = settings()
             out_dir = summary.case_dir_for(cfg, case) / frangi.output_folder(st)
-            if not args.rethreshold and stage2_records.is_done(out_dir, DONE_NAME) and not overwrite:
+            if not args.rethreshold and method_records.is_done(out_dir, DONE_NAME) and not overwrite:
                 n_skip += 1
                 log.info("[%s/%s] frangi %s already done, skipping", case.dataset, case.case_id, mode)
                 continue
             try:
                 record = (rethreshold_case(cfg, case, st) if args.rethreshold
                           else process_case(cfg, case, st, overwrite=overwrite))
-                stage2_records.append_csv(results_root / SUMMARY_CSV, CSV_COLUMNS, record, LIST_COLUMNS)
+                method_records.append_csv(results_root / SUMMARY_CSV, CSV_COLUMNS, record, LIST_COLUMNS)
                 n_ok += 1
             except Exception as e:  # keep the batch going; the failed case stays "not done" and is retried next run
                 n_fail += 1
                 log.error("[%s/%s] frangi %s FAILED: %s\n%s", case.dataset, case.case_id, mode, summary.root_cause(e),
                           traceback.format_exc())
-                stage2_records.append_csv(results_root / SUMMARY_CSV, CSV_COLUMNS,
+                method_records.append_csv(results_root / SUMMARY_CSV, CSV_COLUMNS,
                                           {"dataset": case.dataset, "case_id": case.case_id, "status": "failed",
                                            "mode": mode, "variant": args.variant, "error": summary.root_cause(e)}, LIST_COLUMNS)
 

@@ -1,7 +1,7 @@
 #!/bin/bash -l
 # The 10 development cases (split = dev in configs/dev_cases.csv) on UM DICC, one array task per case.
-#   sbatch --export=ALL,STEP=stage1 scripts/slurm_dev_set.sh     # 1st: TotalSegmentator (Stage 1)
-#   sbatch --export=ALL,STEP=avseg  scripts/slurm_dev_set.sh     # 2nd: Simple_AV_seg (needs Stage 1 done)
+#   sbatch --export=ALL,STEP=stage1 scripts/slurm_dev_set.sh     # 1st: TotalSegmentator (run_stage1.py)
+#   sbatch --export=ALL,STEP=avseg  scripts/slurm_dev_set.sh     # 2nd: Simple_AV_seg (needs STEP=stage1 done)
 # Both write to one new results folder, so all 10 cases come from the same code version.
 #SBATCH --job-name=fyp_dev
 #SBATCH --partition=gpu-v100s

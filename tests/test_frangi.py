@@ -1,4 +1,5 @@
-"""Tests for src/frangi.py and src/stage1_inputs.py path mapping (synthetic data, no CT needed, ~1 min).
+"""Tests for frangi.py and the path mapping in totalseg_inputs.py, both in src/stage1/step2_segment/
+(synthetic data, no CT needed, ~1 min).
 
 Run from the project root:   python tests/test_frangi.py      (or: python -m pytest tests/)
 
@@ -20,7 +21,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from src import frangi, stage1_inputs  # noqa: E402
+from src.stage1.step2_segment import frangi, totalseg_inputs  # noqa: E402
 
 GAMMA = 0.25  # a larger gamma than the config makes the test more sensitive to missing normalisation
 
@@ -76,10 +77,10 @@ def test_isotropic_round_trip_keeps_positions():
 def test_path_map_dicc_to_laptop():
     root = Path("C:/proj")
     pm = {"/scr/user/x/fyp_data/converted": "data_converted", "/other": "D:/elsewhere"}
-    got = stage1_inputs._remap("/scr/user/x/fyp_data/converted/hipas/107/ct.nii.gz", pm, root)
+    got = totalseg_inputs._remap("/scr/user/x/fyp_data/converted/hipas/107/ct.nii.gz", pm, root)
     assert got == root / "data_converted" / "hipas" / "107" / "ct.nii.gz", got
-    assert stage1_inputs._remap("/scr/user/y/ct.nii.gz", pm, root) is None
-    got = stage1_inputs._remap("C:\\a\\b\\ct.nii.gz", {"C:\\a": "/mnt/a"}, root)
+    assert totalseg_inputs._remap("/scr/user/y/ct.nii.gz", pm, root) is None
+    got = totalseg_inputs._remap("C:\\a\\b\\ct.nii.gz", {"C:\\a": "/mnt/a"}, root)
     assert Path(str(got).replace("\\", "/")).as_posix().endswith("mnt/a/b/ct.nii.gz"), got
 
 
@@ -100,7 +101,7 @@ def test_airway_exclusion_modes():
             raise AssertionError("should have raised ValueError")
         except ValueError:
             pass
-    from src.config import load_config
+    from src.common.config import load_config
     fcfg = load_config()["frangi"]
     st = frangi.settings_from_config(fcfg, airway_exclusion="model_wall")
     assert st.airway_exclusion == "model_wall" and st.airway_dilation_mm is None

@@ -1,4 +1,4 @@
-# Extra packages for Stage 2b (Simple_AV_seg, GPU), on top of requirements.txt:
+# Extra packages for Stage 1, method 3 of 3 (Simple_AV_seg, GPU), on top of requirements.txt:
 #   pip install -r requirements-avseg.txt      (first: bash scripts/check_avseg_install.sh, a dry run)
 # torch must be a CUDA build on the cluster (see requirements.txt for the index URL).
 # The author did not pin versions. MONAI 1.5.2 is used because UM DICC's env has torch 2.5.1:

@@ -22,8 +22,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # project root, so `src` is a package
-from src import io, prepare
-from src.config import load_config
+from src.common import io
+from src.common.config import load_config
+from src.stage1.step1_prepare import prepare
 
 
 def intensity_stats(vol: np.ndarray) -> dict:

@@ -1,4 +1,5 @@
-"""CPU tests for our additions in src/av_separation.py (orientation, padding, restoring the CT shape).
+"""CPU tests for our additions in src/stage1/step2_segment/av_separation.py (orientation, padding,
+restoring the CT shape).
 
 The networks themselves need a GPU; their equivalence with the author's code is checked by
 tests/avseg_equivalence.py on UM DICC. These tests need only numpy/nibabel.
@@ -13,8 +14,8 @@ import nibabel as nib
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from src import av_separation as av
-from src import prepare
+from src.stage1.step1_prepare import prepare
+from src.stage1.step2_segment import av_separation as av
 
 
 def test_hipas_order_is_unchanged():

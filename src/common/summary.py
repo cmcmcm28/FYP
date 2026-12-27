@@ -1,4 +1,4 @@
-"""Step 6 - Record results: case folders, logs, the "done" marker and the summary table.
+"""Shared (step 6 of scripts/run_stage1.py) - Record results: case folders, logs, the "done" marker and the summary table.
 
 What: decides where a case's results go, whether it is already finished (so a crashed
       batch can resume), keeps a per-case log, logs when each step finishes (StepTimer),
@@ -20,8 +20,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import totalseg_runner
-from .prepare import Case
+from src.stage1.step1_prepare.prepare import Case
+from src.stage1.step2_segment import totalseg_runner
 
 log = logging.getLogger(__name__)
 
@@ -95,7 +95,7 @@ def start_case_dir(case_dir: Path, overwrite: bool) -> None:
 # ----------------------------------------------------------------------------
 def setup_run_logging(results_root: Path, name: str = "stage1") -> Path:
     """One log file per run in results/logs/<name>_<time>.log, plus output to the screen.
-    name lets later stages (e.g. "frangi") use the same logging without mixing their logs with Stage 1."""
+    name lets the other runners (e.g. "frangi") use the same logging without mixing their logs with run_stage1.py's."""
     log_dir = results_root / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / f"{name}_{time.strftime('%Y%m%d_%H%M%S')}.log"

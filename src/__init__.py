@@ -1,18 +1,13 @@
 """Reusable code for the FYP pulmonary vessel pipeline.
 
-Stage 1 step modules (called in this order by scripts/run_stage1.py):
-    prepare.py         - 1: find cases, convert HiPaS .npz to NIfTI, record CT metadata
-    qc1_input.py       - 2: QC 1, checks on the prepared CT and labels (+ checks that need masks)
-    totalseg_runner.py - 3+4: TotalSegmentator calls (anatomy + lung vessels)
-    masks.py           - derived masks (whole lung, L/R lung, airway, vessels)
-    qc2_masks.py       - 5: QC 2, quality checks on the saved masks
-    summary.py         - 6: done marker, logs, summary CSV
-Shared helpers:
-    io.py              - loading/saving volumes (nibabel)
-    config.py          - YAML config + path resolution
-    viz.py             - slice overlays for the notebooks
-Later stages (placeholders): frangi.py, av_separation.py, evaluation.py
+    common/   used by both stages: settings, reading/saving volumes, logs and records, plots
+    stage1/   CT in -> checked vessel masks out (prepare, three segmentation methods, QC)
+    stage2/   masks in -> scores and measurements out (validation, measurement)
 
-Always import as a package (``from src import io``), never put ``src/`` itself on
-sys.path; otherwise ``src/io.py`` would shadow Python's built-in ``io`` module.
+One line per file, and when each file runs: src/README.md.
+
+Always import as a package (``from src.common import io``), never put ``src/`` or one of its
+folders on sys.path; otherwise ``src/common/io.py`` would shadow Python's built-in ``io`` module.
+The ``__init__.py`` files hold no imports: common/summary.py imports from stage1/, so importing
+modules here could create a circular import.
 """

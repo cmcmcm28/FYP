@@ -1,4 +1,4 @@
-"""Stage 2a - Frangi vesselness: a classical (non-AI) lung-vessel baseline.
+"""Stage 1, segmentation method 2 of 3 - Frangi vesselness: a classical (non-AI) lung-vessel baseline.
 
 What: highlights bright tube-shaped structures in the CT (the Frangi "vesselness" filter, built
       on the Hessian: the 3D second derivatives of the image, which describe whether the
@@ -14,7 +14,7 @@ What: highlights bright tube-shaped structures in the CT (the Frangi "vesselness
            (airway_exclusion: none | dilate = airway + X mm | model_wall = airway + model's wall mask)
       The result contains arteries AND veins together; it is never an artery mask.
 Why:  a transparent, training-free reference to compare the deep-learning methods against.
-      Two details of skimage.filters.frangi (0.25.2) matter, see docs/stage2_code_guide.md:
+      Two details of skimage.filters.frangi (0.25.2) matter, see docs/stage1_methods_guide.md:
         * its Hessian is NOT scale-normalised (skimage/feature/corner.py:195-222 has no sigma^2
           factor), so the "structuredness" term shrinks as 1/sigma^2 and wide vessels score low;
         * gamma (the structuredness scale) defaults to half the largest Hessian norm IN THE IMAGE,
@@ -33,7 +33,7 @@ Memory: a 512 x 512 x 300 CT at 5 scales would need tens of GB as float64. Here:
       only on its neighbourhood, so slabs give the same result as filtering the whole crop (checked
       in tests/test_frangi.py). skimage mode cannot use slabs (its automatic gamma depends on the
       whole image) and needs ~5-7 GB for a typical crop.
-In:   the CT (HU); masks/lung_whole and masks/airway from Stage 1 (and, for airway_exclusion =
+In:   the CT (HU); masks/lung_whole and masks/airway from the TotalSegmentator run (and, for airway_exclusion =
       model_wall, candidate_av/totalseg_lung_airways_wall); the "frangi" config block.
 Out:  results/<dataset>/<case>/frangi/ (mode normalised) or frangi_skimage/ (mode skimage):
         vesselness.nii.gz       float32 0..1 on the CT grid, before lung/airway masking (0 outside the crop)
@@ -58,7 +58,7 @@ MODES = ("normalised", "skimage")
 #   dilate     airway lumen + every voxel within airway_dilation_mm of it (a fixed shell)
 #   model_wall airway lumen + TotalSegmentator's airway-wall mask, no dilation (follows the real wall)
 AIRWAY_EXCLUSION_MODES = ("none", "dilate", "model_wall")
-WALL_MASK = "candidate_av/totalseg_lung_airways_wall"  # Stage 1 file used by model_wall
+WALL_MASK = "candidate_av/totalseg_lung_airways_wall"  # TotalSegmentator file used by model_wall
 # Each mode writes its own folder, so both can be kept and overlaid in 3D Slicer.
 OUTPUT_FOLDERS = {"normalised": "frangi", "skimage": "frangi_skimage"}
 # Gaussian tails beyond 6 sigma are < 1e-8 of the peak: a slab margin of 6 sigma makes slabs

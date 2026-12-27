@@ -1,5 +1,5 @@
-"""Tests for the Stage 1 mask rules (src/masks.py) and QC 2 vessel checks (src/qc2_masks.py), on a tiny
-synthetic case (20^3 voxels of 1 mm, written as fake TotalSegmentator output). No CT, no model, ~5 s.
+"""Tests for the TotalSegmentator mask rules (src/stage1/step2_segment/masks.py) and QC 2 vessel checks
+(src/stage1/step3_qc/qc2_masks.py), on a tiny synthetic case (20^3 voxels of 1 mm, written as fake TotalSegmentator output). No CT, no model, ~5 s.
 
 Run from the project root:   python tests/test_stage1_masks.py      (or: python -m pytest tests/)
 
@@ -22,8 +22,10 @@ import nibabel as nib
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from src import masks, qc2_masks, summary  # noqa: E402
-from src.config import load_config  # noqa: E402
+from src.common import summary  # noqa: E402
+from src.common.config import load_config  # noqa: E402
+from src.stage1.step2_segment import masks  # noqa: E402
+from src.stage1.step3_qc import qc2_masks  # noqa: E402
 
 N = 20
 VOXEL_ML = 0.001  # 1 mm^3

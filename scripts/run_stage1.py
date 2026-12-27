@@ -1,7 +1,11 @@
-"""Stage 1 runner: TotalSegmentator lung / airway / vessel masks for every case.
+"""Stage 1 runner, method 1 of 3: preparation, QC 1, TotalSegmentator masks and QC 2 for every case.
+
+The other two Stage 1 methods run after this one: scripts/run_frangi.py and scripts/run_av_seg.py.
+The name "stage1" (this script, stage1_done.json, stage1_summary.csv, the logs) covers this part only.
 
 Read this file top to bottom: main() is the batch (config -> cases -> loop) and
-process_case() is the list of steps for one case. Each step lives in its own file in src/:
+process_case() is the list of steps for one case. Each step lives in its own file in
+src/common/ or src/stage1/ (the numbers are this script's own steps, as in its log, not the folder numbers):
     1 prepare.py          find cases, convert HiPaS .npz to NIfTI, record CT metadata
     2 qc1_input.py        QC 1: checks on the prepared CT and labels (flag points to preparation)
     3+4 totalseg_runner.py  TotalSegmentator: anatomy ("total") and lung vessels
@@ -32,8 +36,11 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # project root, so `src` is a package
-from src import io, masks, prepare, qc1_input, qc2_masks, summary, totalseg_runner
-from src.config import apply_overrides, load_config
+from src.common import io, summary
+from src.common.config import apply_overrides, load_config
+from src.stage1.step1_prepare import prepare, qc1_input
+from src.stage1.step2_segment import masks, totalseg_runner
+from src.stage1.step3_qc import qc2_masks
 
 log = logging.getLogger("run_stage1")
 
@@ -60,7 +67,7 @@ def parse_args() -> argparse.Namespace:
 
 def process_case(cfg: dict, case: prepare.Case, device: str, fast: bool = False, overwrite: bool = False,
                  use_roi_subset: bool | None = None) -> dict:
-    """Stage 1 for one case. Returns its summary (also saved as stage1_done.json).
+    """Preparation, TotalSegmentator, masks and QC for one case. Returns its summary (also saved as stage1_done.json).
     use_roi_subset=None takes totalseg.use_roi_subset from the config (default true)."""
     if use_roi_subset is None:
         use_roi_subset = cfg["totalseg"].get("use_roi_subset", True)

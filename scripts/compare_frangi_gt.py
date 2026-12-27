@@ -1,7 +1,7 @@
 """One-off check: Frangi masks vs the expert labels (artery + vein together), inside the lung.
 
 What: for one case, compares each Frangi result folder (frangi/, frangi_skimage/, frangi_<variant>/)
-      with the expert label gt_artery OR gt_vein, counted only inside the Stage 1 lung mask.
+      with the expert label gt_artery OR gt_vein, counted only inside the TotalSegmentator lung mask.
       Reports recall, precision and Dice, and recall separately for wide (radius >= --wide-mm,
       default 2 mm) and narrow vessels, and for BV5-sized vessels (radius < --bv5-mm, default
       1.26 mm = cross-section < 5 mm^2). TotalSegmentator's lung_vessels model (arteries + veins,
@@ -57,7 +57,7 @@ from scipy import ndimage
 from skimage.morphology import skeletonize
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from src.frangi import airway_exclusion, binary_mask, exclusion_zone
+from src.stage1.step2_segment.frangi import airway_exclusion, binary_mask, exclusion_zone
 
 AIRWAY_DILATIONS_MM = (0.0, 1.0, 2.0, 3.0)
 # (airway_exclusion mode, dilation) pairs compared on the saved vesselness maps

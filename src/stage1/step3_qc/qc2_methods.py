@@ -1,4 +1,4 @@
-"""QC for Stage 2 methods (Frangi, Simple_AV_seg) - checks on each method's saved outputs.
+"""Stage 1, QC 2 for the other two methods (Frangi, Simple_AV_seg) - checks on each method's saved outputs.
 
 What: for one method's output folder:
         * every expected file is there (technical if not);
@@ -6,15 +6,15 @@ What: for one method's output folder:
           pieces, % of the lung volume, fraction of voxels inside the (slightly dilated) lung;
         * continuous maps (vesselness, logits): same grid as the CT, finite values, inside the
           expected range, not all zero.
-      Flags have the same two types as QC 2 (src/qc2_masks.py), decided by cause:
+      Flags have the same two types as QC 2 (src/stage1/step3_qc/qc2_masks.py), decided by cause:
         technical -> the run went wrong (file missing, wrong grid, not 0/1, NaN, the method's
                      continuous output all zero, or ALL masks of the method empty): RERUN;
         quality   -> the method ran but a mask is empty or implausible (volume, outside the lung,
                      artery and vein sharing many voxels): record it and keep the mask; never rerun.
-Why:  the same "is this output usable?" check as Stage 1, before evaluation uses these masks.
+Why:  the same "is this output usable?" check as for the TotalSegmentator masks, before Stage 2 uses these masks.
       Like QC 2, it only READS the files as saved on disk; it never changes a mask and never
       stops the run.
-In:   the method's output folder, the CT, masks/lung_whole.nii.gz, the "qc_stage2" config block.
+In:   the method's output folder, the CT, masks/lung_whole.nii.gz, the "qc_stage2" config block (old name, kept).
 Out:  qc.json (everything) and qc.csv (one row per file) in the method's output folder.
 """
 from __future__ import annotations
@@ -28,8 +28,8 @@ import nibabel as nib
 import numpy as np
 from scipy import ndimage
 
-from . import qc2_masks
-from .qc2_masks import QUALITY, TECHNICAL
+from src.stage1.step3_qc import qc2_masks
+from src.stage1.step3_qc.qc2_masks import QUALITY, TECHNICAL
 
 log = logging.getLogger(__name__)
 

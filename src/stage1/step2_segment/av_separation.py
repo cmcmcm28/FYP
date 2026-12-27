@@ -1,4 +1,4 @@
-"""Stage 2b: artery/vein separation with Simple_AV_seg (GPU).
+"""Stage 1, segmentation method 3 of 3 - artery/vein separation with Simple_AV_seg (GPU).
 
 What: runs the Simple_AV_seg networks ("unofficial implementation" of HiPaS, according to its README;
       https://github.com/Tohsaka194/Simple_AV_seg) on one CT and returns
@@ -18,7 +18,7 @@ What: runs the Simple_AV_seg networks ("unofficial implementation" of HiPaS, acc
            artery and vein LOGITS (the network's last layer has no activation)
         9  logits pasted back into a zero volume the size of the step-3 volume; mask = logit > 0.5
       The two items marked [author] are kept on purpose (the user's decision: reproduce, do not
-      fix) and documented in docs/stage2_code_guide.md. Our own additions, all outside the
+      fix) and documented in docs/stage1_methods_guide.md. Our own additions, all outside the
       author's steps, are:
         * orientation: the networks were trained on HiPaS arrays, whose axes point to P, L, S
           (see prepare.hipas_affine). The CT array is reordered/flipped to that order before
@@ -32,7 +32,7 @@ What: runs the Simple_AV_seg networks ("unofficial implementation" of HiPaS, acc
           axis before step 1 and removed afterwards. Recorded in the done JSON when used.
         * the networks are loaded once per run instead of once per call / per slice (same
           weights, same results).
-Why:  arteries and veins separately, for the Tier 1 comparison. Running the author's own steps
+Why:  arteries and veins separately, for the Tier 1 comparison (Stage 2). Running the author's own steps
       (not a re-trained or re-tuned model) makes the result "Simple_AV_seg as published".
 In:   CT (NIfTI, HU) and its affine; the author's repo (models.py, frangi_gpu.py, RED_CNN.ckpt)
       and the Zenodo weights (lung.pth, main_AV.pth, AV_stage_1.pth); a CUDA GPU.

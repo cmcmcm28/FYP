@@ -1,14 +1,14 @@
-"""Shared by the Stage 2 methods - output folder, done marker, versions and summary CSV.
+"""Shared by the Frangi and Simple_AV_seg runners - output folder, done marker, versions and summary CSV.
 
-What: the same record-keeping as Stage 1 (src/summary.py), for one method's output folder
+What: the same record-keeping as run_stage1.py (src/common/summary.py), for one method's output folder
       inside the case folder (e.g. results/<dataset>/<case>/frangi/):
         * a method is finished for a case when its done JSON exists (written last);
-        * --overwrite deletes ONLY that method's folder, never the Stage 1 results;
+        * --overwrite deletes ONLY that method's folder, never the TotalSegmentator results;
         * software versions are recorded in every done JSON and at the top of the run log;
         * one row per processed case is appended to the method's own summary CSV
           (e.g. results/frangi_summary.csv); results/stage1_summary.csv is never touched.
 Why:  batches must resume after a crash and every result must say which software and settings
-      made it. Stage 1's own summary.py is left unchanged (it is Stage 1 specific).
+      made it. summary.py is left unchanged (its table is specific to run_stage1.py).
 In:   the method's output folder; the case record.
 Out:  <method folder>/<name>_done.json; results/<method>_summary.csv.
 """
@@ -48,7 +48,7 @@ def _version(pkg: str) -> str | None:
 
 
 def base_versions(extra_packages: tuple[str, ...] = ()) -> dict:
-    """Versions of the packages that affect a Stage 2 result."""
+    """Versions of the packages that affect a Frangi or Simple_AV_seg result."""
     v = {"python": sys.version.split()[0], "platform": platform.platform()}
     for pkg in ("numpy", "scipy", "scikit-image", "nibabel", *extra_packages):
         v[pkg] = _version(pkg)

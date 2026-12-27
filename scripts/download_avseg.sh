@@ -1,5 +1,5 @@
 #!/bin/bash
-# Get Simple_AV_seg (code + weights) for Stage 2b, once, before any SLURM job.
+# Get Simple_AV_seg (code + weights) for Stage 1 method 3 of 3, once, before any SLURM job.
 # Run on the login node (needs internet), from the project root:
 #   bash scripts/download_avseg.sh                  # into external/ (git-ignored)
 #   bash scripts/download_avseg.sh /path/to/folder  # somewhere else; then pass --repo-dir/--weights-dir

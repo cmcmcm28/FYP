@@ -1,4 +1,4 @@
-"""Step 1 - Find and prepare cases (ingest and harmonise).
+"""Stage 1, prepare (step 1 of scripts/run_stage1.py) - Find and prepare cases (ingest and harmonise).
 
 What: finds every CT case of a dataset on disk, converts non-NIfTI data (HiPaS .npz)
       into NIfTI with the correct voxel spacing and orientation, and records the CT's
@@ -23,8 +23,8 @@ from pathlib import Path
 import nibabel as nib
 import numpy as np
 
-from . import io
-from .config import PROJECT_ROOT
+from src.common import io
+from src.common.config import PROJECT_ROOT
 
 
 @dataclass

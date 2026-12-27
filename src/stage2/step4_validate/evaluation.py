@@ -1,4 +1,4 @@
-"""Stage 4 (not implemented yet): evaluation against ground truth.
+"""Stage 2, step 4 (not implemented yet): validation of the masks against ground truth.
 
 Ground-truth paths are recorded in each case's ct_metadata.json ("ground_truth").
 PARSE2022 has artery labels only; HiPaS has artery and vein labels.

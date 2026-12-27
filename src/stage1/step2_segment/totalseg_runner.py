@@ -1,4 +1,4 @@
-"""Step 3+4 - Run TotalSegmentator (anatomy and lung vessels) on one CT.
+"""Stage 1, segmentation method 1 of 3 (steps 3+4 of scripts/run_stage1.py) - TotalSegmentator on one CT.
 
 What: runs the "total" task (lobes, trachea, heart, aorta, pulmonary vein, SVC) and the
       lung-vessel task (lung_vessels; the older lung_vessels_LEGACY is no longer used) and keeps their raw output.

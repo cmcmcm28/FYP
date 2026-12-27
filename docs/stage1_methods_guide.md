@@ -1,14 +1,17 @@
-# Stage 2 code guide
+# Stage 1 methods guide: Frangi and Simple_AV_seg
 
-Stage 2 runs the methods being compared on the masks made by Stage 1. This guide is written like
-the [Stage 1 guide](stage1_code_guide.md): each idea in plain words first, the technical term after.
+Stage 1 has three segmentation methods. The first, TotalSegmentator, is covered in the
+[Stage 1 code guide](stage1_code_guide.md). This guide covers the other two, which run after it and
+use its masks. (They were called "Stage 2" until December 2026; Stage 2 now means validation and
+measurement.) It is written in the same way: each idea in plain words first, the technical term after.
 
 | Method | What it gives | Where | File |
 |---|---|---|---|
-| **2a. Frangi vesselness** (classical filter, no training) | arteries + veins **together** | laptop CPU | [`src/frangi.py`](../src/frangi.py), [`scripts/run_frangi.py`](../scripts/run_frangi.py) |
-| **2b. Simple_AV_seg** (deep learning) | arteries and veins **separately** | UM DICC GPU | [`src/av_separation.py`](../src/av_separation.py), [`scripts/run_av_seg.py`](../scripts/run_av_seg.py) — see [section 8](#8-simple_av_seg-artery-and-vein-separately) |
+| **2. Frangi vesselness** (classical filter, no training) | arteries + veins **together** | laptop CPU | [`src/stage1/step2_segment/frangi.py`](../src/stage1/step2_segment/frangi.py), [`scripts/run_frangi.py`](../scripts/run_frangi.py) |
+| **3. Simple_AV_seg** (deep learning) | arteries and veins **separately** | UM DICC GPU | [`src/stage1/step2_segment/av_separation.py`](../src/stage1/step2_segment/av_separation.py), [`scripts/run_av_seg.py`](../scripts/run_av_seg.py) — see [section 8](#8-simple_av_seg-artery-and-vein-separately) |
 
-Stage 2 never changes Stage 1's files. Each method writes into its own folder inside the case
+Neither method changes the TotalSegmentator files.
+Here "Stage 1 done", in messages and file names, means `run_stage1.py` has finished. Each method writes into its own folder inside the case
 folder and has its own done marker, log and summary CSV.
 
 ---
@@ -33,14 +36,15 @@ scripts/run_frangi.py
   main()             load config -> find cases -> for each mode, for each case: process_case()
   process_case()     the steps for ONE case:
 
-    1  src/stage1_inputs.py  Stage 1 done? lung + airway masks there? find the CT (see section 4)
-    2  src/frangi.py         crop -> HU window -> isotropic -> vesselness -> back to the CT grid
-    3  src/frangi.py         binary mask: threshold, inside the lung, outside the airway exclusion zone
-    4  src/qc_stage2.py      QC: technical (rerun) vs quality flags
-    5  src/stage2_records.py frangi_done.json (written last), one row in results/frangi_summary.csv
+    1  src/stage1/step2_segment/totalseg_inputs.py  run_stage1.py done? lung + airway masks there? find the CT (see section 4)
+    2  src/stage1/step2_segment/frangi.py           crop -> HU window -> isotropic -> vesselness -> back to the CT grid
+    3  src/stage1/step2_segment/frangi.py           binary mask: threshold, inside the lung, outside the airway exclusion zone
+    4  src/stage1/step3_qc/qc2_methods.py           QC: technical (rerun) vs quality flags
+    5  src/common/method_records.py                 frangi_done.json (written last), one row in results/frangi_summary.csv
 
   rethreshold_case() steps 3-5 only, from the saved vesselness map (no filtering)
-  shared helpers: src/io.py (save_mask_like, save_float_like), src/summary.py (logging, case folder)
+  shared helpers: src/common/io.py (save_mask_like, save_float_like),
+                  src/common/summary.py (logging, case folder)
   settings:       configs/default.yaml -> "frangi", "qc_stage2", "path_map"
 ```
 
@@ -148,8 +152,8 @@ for a typical crop.
 | `airway_exclusion` | zone removed from the mask |
 |---|---|
 | `none` | nothing |
-| `dilate` | the Stage 1 airway mask grown by `airway_dilation_mm` (PROVISIONAL 2 mm), a true distance in mm |
-| `model_wall` (default) | the Stage 1 airway mask + TotalSegmentator's airway-wall mask (`candidate_av/totalseg_lung_airways_wall`), no dilation |
+| `dilate` | the TotalSegmentator airway mask grown by `airway_dilation_mm` (PROVISIONAL 2 mm), a true distance in mm |
+| `model_wall` (default) | the TotalSegmentator airway mask + its airway-wall mask (`candidate_av/totalseg_lung_airways_wall`), no dilation |
 
 **Why remove the airway wall.** The airway mask covers the air inside the bronchi. The bronchial
 **wall** is a thin bright tube around it, which the filter cannot tell from a vessel. A fixed shell
@@ -171,11 +175,11 @@ airway exclusion, dilation, volume) are kept in `rethreshold_history` in `frangi
 
 ---
 
-## 4. Finding Stage 1's files on another machine (`path_map`)
+## 4. Finding the TotalSegmentator results on another machine (`path_map`)
 
 `ct_metadata.json` stores **absolute** paths, so a case processed on UM DICC points to
 `/scr/user/.../converted/hipas/107/ct.nii.gz`, which does not exist on the laptop.
-[`src/stage1_inputs.py`](../src/stage1_inputs.py) looks for the CT in this order:
+[`src/stage1/step2_segment/totalseg_inputs.py`](../src/stage1/step2_segment/totalseg_inputs.py) looks for the CT in this order:
 1. the stored path;
 2. the stored path with its root replaced, using `path_map` in the config (DICC → laptop);
 3. rebuilt from the raw data with `prepare.prepare_case` (HiPaS: writes the NIfTI copy to
@@ -183,8 +187,8 @@ airway exclusion, dilation, volume) are kept in `rethreshold_history` in `frangi
    or the case fails.
 
 `frangi_done.json` records which of the three was used (`ct_found_by`). Masks are found relative to
-the case folder, so they already work anywhere. Not done yet (option 2, would change Stage 1):
-Stage 1 could also store each path relative to its root.
+the case folder, so they already work anywhere. Not done yet (option 2, would change `run_stage1.py`):
+it could also store each path relative to its root.
 
 ---
 
@@ -206,10 +210,10 @@ results/logs/frangi_<time>.log one log per run; versions and settings at the top
 
 `frangi_done.json` records: `mode`, `gamma`, `sigmas_mm`, `hu_window`, `threshold`, `alpha`, `beta`,
 `airway_exclusion`, `airway_dilation_mm` (null unless `dilate`); the crop, the isotropic grid and σ in voxels (`processing`); the CT path and
-how it was found; the Stage 1 settings (device, fast, use_roi_subset, TotalSegmentator version);
+how it was found; the TotalSegmentator settings (device, fast, use_roi_subset, TotalSegmentator version);
 volume, % of lung, number of pieces; the QC flags; software versions.
 
-### QC ([`src/qc_stage2.py`](../src/qc_stage2.py))
+### QC ([`src/stage1/step3_qc/qc2_methods.py`](../src/stage1/step3_qc/qc2_methods.py))
 Same two flag types as QC 2, decided by cause:
 
 | Type | When |
@@ -226,16 +230,16 @@ vesselness range. QC never changes a mask and never stops the run.
 
 ```powershell
 python tests/test_frangi.py                                       # ~15 s, synthetic data
-python scripts/run_frangi.py --dataset hipas --list               # cases, Stage 1 / Frangi status
+python scripts/run_frangi.py --dataset hipas --list               # cases, run_stage1.py / Frangi status
 python scripts/run_frangi.py --dataset hipas --case 107           # normalised mode
 python scripts/run_frangi.py --dataset hipas --case 107 --mode both
-python scripts/run_frangi.py --dataset hipas                      # all done-by-Stage-1 cases; resumes
+python scripts/run_frangi.py --dataset hipas                      # all cases run_stage1.py finished; resumes
 ```
 Same options as `run_stage1.py` (`--config`, `--raw-root`, `--results-root`, `--converted-root`,
 `--dataset`, `--ct-dir`, `--case`, `--case-index`, `--overwrite`, `--list`), plus `--mode`,
 `--rethreshold`, `--threshold`, `--airway-exclusion`, `--airway-dilation-mm`, and for test runs `--sigmas-mm` with
 `--variant NAME` (output in `frangi_<NAME>/`, so the default result is never overwritten; `--sigmas-mm`
-without `--variant` is refused). A case whose Stage 1 is not done fails with a clear message and the
+without `--variant` is refused). A case that `run_stage1.py` has not finished fails with a clear message and the
 batch carries on.
 
 One-off check against the expert labels (HiPaS): `python scripts/compare_frangi_gt.py --case-dir
@@ -250,7 +254,7 @@ be shown as a colour overlay (window 0–1).
 
 ## 7. Test results
 
-**HiPaS 107 (unenhanced, 0.703 × 0.703 × 1.0 mm), laptop CPU, 20 December 2026.** Stage 1 masks from
+**HiPaS 107 (unenhanced, 0.703 × 0.703 × 1.0 mm), laptop CPU, 20 December 2026.** TotalSegmentator masks from
 the full-resolution UM DICC run (`--no-roi-subset`), copied to `results/hipas/107`. All settings as in
 the config (PROVISIONAL: window −1000..300 HU, γ 0.15, σ 0.75–4 mm, α = β = 0.5, threshold 0.10,
 airway dilation 2 mm).
@@ -297,8 +301,8 @@ radius ≥ 2 mm, 60.5 mL narrow).
 | normalised (`frangi/`) | 101.2 | 0.54 | 0.61 | 0.57 | 0.51 | 0.56 | 0.59 |
 | plain skimage (`frangi_skimage/`) | 35.6 | 0.19 | 0.63 | 0.30 | 0.12 | 0.26 | 0.30 |
 
-These two rows used the old Stage 1 airway mask (trachea + LEGACY bronchi) with a 2 mm dilation.
-**After LEGACY was dropped** (Stage 1 rebuilt with `rebuild_stage1_masks.py` into `results_lungvessels/`,
+These two rows used the old airway mask (trachea + LEGACY bronchi) with a 2 mm dilation.
+**After LEGACY was dropped** (masks rebuilt with `rebuild_stage1_masks.py` into `results_lungvessels/`,
 25 Dec 2026; airway = trachea + `lung_airways`, 53.3 mL instead of 34.0 mL), with the new default
 `airway_exclusion: model_wall`:
 
@@ -389,7 +393,7 @@ The author's code and weights are **not copied** into this repo: `simple_av_seg.
 `simple_av_seg.weights_dir` in the config point to them, and every result records the repo's
 commit hash (checked: `5373c8e`, 12 Dec 2025; another commit gives a warning).
 
-### 8.2 The author's steps (`prediction.py`), as run by [`src/av_separation.py`](../src/av_separation.py)
+### 8.2 The author's steps (`prediction.py`), as run by [`src/stage1/step2_segment/av_separation.py`](../src/stage1/step2_segment/av_separation.py)
 
 | # | Plain words | What the code does |
 |---|---|---|
@@ -417,7 +421,7 @@ channels are independent, so a voxel can be both; the QC reports how many.
 
 ### 8.3 What we added (all outside the author's steps)
 * **Orientation.** The networks learned HiPaS arrays, whose axes point to P, L, S
-  ([`prepare.hipas_affine`](../src/prepare.py)). The CT array is turned into that order before
+  ([`prepare.hipas_affine`](../src/stage1/step1_prepare/prepare.py)). The CT array is turned into that order before
   step 1 and back afterwards (nibabel orientation codes). For HiPaS nothing changes, so HiPaS
   results are exactly the author's. For PARSE and AirRC (LPS) the axes are swapped; that the
   networks then see the anatomy as in training is **our assumption** (not tested).
@@ -441,7 +445,7 @@ results/<dataset>/<case_id>/av/simple_av_seg/      (av/simple_av_seg_no_redcnn/ 
 results/av_simple_av_seg_summary.csv         one row per case (column red_cnn)
 results/logs/av_seg_<time>.log
 ```
-QC ([`src/qc_stage2.py`](../src/qc_stage2.py)): the same technical/quality split as for Frangi.
+QC ([`src/stage1/step3_qc/qc2_methods.py`](../src/stage1/step3_qc/qc2_methods.py)): the same technical/quality split as for Frangi.
 Technical: missing file, wrong grid, not 0/1, NaN in the logits, logits all zero, both masks empty.
 Quality: one mask empty; a mask outside `av_percent_of_lung` (PROVISIONAL 0.5–15 %); artery and vein
 sharing more than `av_max_overlap_percent` (PROVISIONAL 5 %) of the smaller mask. There is **no
@@ -478,9 +482,9 @@ sbatch --export=ALL,CASE=107 scripts/slurm_av_seg.sh           # one case
 sbatch --array=0-100 scripts/slurm_av_seg.sh                    # all HiPaS cases (see --list)
 ```
 `scripts/run_av_seg.py` has the same options as `run_stage1.py`, plus `--repo-dir`, `--weights-dir`
-and `--no-red-cnn`. `slurm_av_seg.sh` already holds the DICC settings of the Stage 1 job that was
+and `--no-red-cnn`. `slurm_av_seg.sh` already holds the DICC settings of the TotalSegmentator job that was
 actually run (`~/fyp/jobs/stage1_hipas.sh`): partition `gpu-v100s`, `--gpus=1`, code in `~/fyp/code`,
-logs in `~/fyp/logs`, raw data and converted CTs under `/scr/user/chinming/fyp_data/`, and the Stage 1
+logs in `~/fyp/logs`, raw data and converted CTs under `/scr/user/chinming/fyp_data/`, and the TotalSegmentator
 results folder `~/fyp/results/stage1_fullres_noroi` (Simple_AV_seg reads the lung mask there and writes
 `<case>/av/` next to it; another folder with `--export=ALL,RESULTS=...`).
 The job uses `~/envs/fyp`; for a separate env add it to the export, e.g.

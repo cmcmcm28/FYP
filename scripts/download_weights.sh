@@ -1,5 +1,5 @@
 #!/bin/bash
-# Download the TotalSegmentator model weights Stage 1 needs, once, before any SLURM job.
+# Download the TotalSegmentator model weights run_stage1.py needs, once, before any SLURM job.
 # Run on the login node (or any node with internet), from the project root, venv active:
 #   bash scripts/download_weights.sh
 # Compute nodes often have no internet, so the jobs must find the weights already on disk.

@@ -1,8 +1,8 @@
-"""Rebuild Stage 1's derived masks and QC from saved TotalSegmentator output, without rerunning it.
+"""Rebuild the derived masks and QC of run_stage1.py from saved TotalSegmentator output, without rerunning it.
 
-What: for every selected case that Stage 1 finished in --from-root, copies its raw TotalSegmentator
+What: for every selected case that run_stage1.py finished in --from-root, copies its raw TotalSegmentator
       output (totalseg_raw/<task> for "total" and each configured vessel task), ct_metadata.json and
-      qc1.json into a NEW results folder (--results-root), then runs the same Stage 1 code from the
+      qc1.json into a NEW results folder (--results-root), then runs the same code as run_stage1.py from the
       masks step on:
         masks.py        derived masks (lungs, airway, vessels_combined, candidate_av/)
         qc2_masks.py    QC 2 on the saved masks
@@ -14,8 +14,8 @@ Why:  the rule for a derived mask changed (lung_vessels_LEGACY dropped: vessels_
       raw output is already saved, so only the cheap steps are redone. The old results folder is only
       READ, so old and new results can be compared side by side.
 In:   <from-root>/<dataset>/<case>/{stage1_done.json, ct_metadata.json, qc1.json, totalseg_raw/<task>/};
-      the case's NIfTI CT, found like Stage 2 does (stored path -> path_map -> rebuilt from raw data).
-Out:  <results-root>/<dataset>/<case>/ with the same layout as a Stage 1 case folder;
+      the case's NIfTI CT, found as run_frangi.py does (stored path -> path_map -> rebuilt from raw data).
+Out:  <results-root>/<dataset>/<case>/ with the same layout as a run_stage1.py case folder;
       <results-root>/logs/stage1_rebuild_<time>.log.
       The QC 1 checks made BEFORE segmentation are copied from the old qc1.json (they depend only on
       the CT and labels, which did not change); the checks that need masks are redone.
@@ -36,8 +36,11 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # project root, so `src` is a package
-from src import masks, prepare, qc1_input, qc2_masks, stage1_inputs, summary, totalseg_runner
-from src.config import apply_overrides, load_config
+from src.common import summary
+from src.common.config import apply_overrides, load_config
+from src.stage1.step1_prepare import prepare, qc1_input
+from src.stage1.step2_segment import masks, totalseg_inputs, totalseg_runner
+from src.stage1.step3_qc import qc2_masks
 
 log = logging.getLogger("rebuild_stage1")
 
@@ -84,8 +87,8 @@ def rebuild_case(cfg: dict, from_root: Path, case: prepare.Case) -> dict:
         copy_inputs(src, dst, tasks)
         steps.done("copy totalseg_raw")
 
-        # The CT, on the grid recorded by Stage 1 (needed to save masks with its exact affine/header)
-        inp = stage1_inputs.load_stage1_inputs(cfg, case, src, [])
+        # The CT, on the grid recorded by run_stage1.py (needed to save masks with its exact affine/header)
+        inp = totalseg_inputs.load_stage1_inputs(cfg, case, src, [])
         raw_dirs = {t: dst / "totalseg_raw" / t for t in tasks}
         steps.done("find CT")
 

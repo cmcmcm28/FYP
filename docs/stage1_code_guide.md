@@ -1,11 +1,20 @@
-# Stage 1 code guide
+# Stage 1 code guide: preparation, TotalSegmentator and QC
 
 This guide is for someone new to medical image analysis who needs to read, run or change the
 Stage 1 code. Each idea is given in plain words first, with the technical term after it.
 
 **Stage 1 in one sentence.** You give it chest CT scans, and for each scan it produces a set of
-**masks**: 3D "stencils" marking where the lungs, airways, heart and blood vessels are. The later
-stages of the project (Frangi filter, artery/vein separation, evaluation) need these masks as inputs.
+checked **masks**: 3D "stencils" marking where the lungs, airways, heart and blood vessels are.
+**Stage 2** (not written yet) will use these masks for validation and measurement.
+
+Stage 1 has three segmentation methods: TotalSegmentator, Frangi and Simple_AV_seg. **This guide covers
+`scripts/run_stage1.py`**: preparation, QC 1, TotalSegmentator, and QC 2 on its masks. It runs first,
+because the other two methods use its masks. They are explained in
+[`stage1_methods_guide.md`](stage1_methods_guide.md).
+
+In file names, logs and messages, "stage1" means only the part covered here, and the step numbers
+below are those of `run_stage1.py`, not of the `src/` folders (see "Older names that were kept" in the
+[README](../README.md)).
 
 ```
 ① Find + prepare the scan → ② QC 1 → ③④ segmentation models (TotalSegmentator) → build extra masks → ⑤ QC 2 → ⑥ save + mark done
@@ -39,21 +48,22 @@ scripts/run_stage1.py
   main()                      load config -> find cases -> for each case: process_case()
   process_case()              the steps for ONE case, in order:
 
-    1  src/prepare.py          find the case, convert HiPaS .npz -> NIfTI, write ct_metadata.json
-    2  src/qc1_input.py        QC 1: check the prepared CT and labels
-    3+4 src/totalseg_runner.py run TotalSegmentator: anatomy ("total") + lung vessels
-       src/masks.py            combine the model outputs into lung / airway / vessel masks
-    5  src/qc2_masks.py        QC 2: check the saved masks (technical vs quality flags)
-       src/qc1_input.py        "QC 1 checks that need masks" (coverage, anatomical orientation)
-    6  src/summary.py          stage1_done.json, one row in stage1_summary.csv
+    1   src/stage1/step1_prepare/prepare.py          find the case, convert HiPaS .npz -> NIfTI, write ct_metadata.json
+    2   src/stage1/step1_prepare/qc1_input.py        QC 1: check the prepared CT and labels
+    3+4 src/stage1/step2_segment/totalseg_runner.py run TotalSegmentator: anatomy ("total") + lung vessels
+        src/stage1/step2_segment/masks.py            combine the model outputs into lung / airway / vessel masks
+    5   src/stage1/step3_qc/qc2_masks.py             QC 2: check the saved masks (technical vs quality flags)
+        src/stage1/step1_prepare/qc1_input.py        "QC 1 checks that need masks" (coverage, anatomical orientation)
+    6   src/common/summary.py                        stage1_done.json, one row in stage1_summary.csv
 
-  shared helpers: src/io.py (read/write files), src/config.py (settings)
+  shared helpers: src/common/io.py (read/write files), src/common/config.py (settings)
   settings:       configs/default.yaml (laptop), configs/colab.yaml (Colab)
 ```
 
 `process_case()` in [`scripts/run_stage1.py`](../scripts/run_stage1.py) is short on purpose:
-reading it top to bottom gives you the whole pipeline. Each file in `src/` starts with a header
-saying what it does, why it exists, and its inputs and outputs.
+reading it top to bottom gives you this whole part of the pipeline. Each file in `src/` starts with a header
+saying what it does, why it exists, and its inputs and outputs. [`src/README.md`](../src/README.md) lists
+every file in one line.
 
 To change behaviour, edit the settings file, not the code.
 
@@ -62,17 +72,18 @@ To change behaviour, edit the settings file, not the code.
 | File | Purpose |
 |---|---|
 | [`scripts/inspect_data.py`](../scripts/inspect_data.py) | "Look before you build": lists what is in the datasets (sizes, voxel spacing, label values). Produces no masks. |
-| [`src/viz.py`](../src/viz.py) | Draws masks overlaid on the CT, for the notebooks. |
+| [`src/common/viz.py`](../src/common/viz.py) | Draws masks overlaid on the CT, for the notebooks. |
 | [`notebooks/`](../notebooks/) | The same pipeline run on a single scan, with pictures, for exploring. |
 | [`scripts/slurm_stage1.sh`](../scripts/slurm_stage1.sh) | Template for running the batch on the university cluster. |
 | [`scripts/rebuild_stage1_masks.py`](../scripts/rebuild_stage1_masks.py) | Rebuilds the derived masks, QC 2 and the QC 1 mask checks from a finished case's saved `totalseg_raw/`, **without** running TotalSegmentator again, into a **new** results folder (the old one is only read). Used when a mask rule changes. |
-| `src/frangi.py` and the other Stage 2 files | Stage 2 (Frangi; later Simple_AV_seg): see [`stage2_code_guide.md`](stage2_code_guide.md). `src/av_separation.py` and `src/evaluation.py` are still placeholders. |
+| `frangi.py`, `av_separation.py`, `totalseg_inputs.py` (in `src/stage1/step2_segment/`), `src/stage1/step3_qc/qc2_methods.py`, `src/common/method_records.py` | The other two Stage 1 methods, Frangi and Simple_AV_seg: see [`stage1_methods_guide.md`](stage1_methods_guide.md). |
+| `src/stage2/` | Stage 2, validation and measurement: only placeholders so far. |
 
 ---
 
 ## 3. What each step does, and why
 
-### 1. Prepare: [`src/prepare.py`](../src/prepare.py)
+### 1. Prepare: [`src/stage1/step1_prepare/prepare.py`](../src/stage1/step1_prepare/prepare.py)
 **What.** It finds the cases on disk; each dataset has its own folder layout. Every case leaves
 this step as one NIfTI CT in HU, plus its ground-truth labels on the same grid.
 - **PARSE2022** is already NIfTI and is used as it is.
@@ -89,7 +100,7 @@ A wrong value here silently spoils every volume and diameter measured later.
 
 **Never** writes inside the raw dataset folder (`raw_root`).
 
-### 2. QC 1: [`src/qc1_input.py`](../src/qc1_input.py)
+### 2. QC 1: [`src/stage1/step1_prepare/qc1_input.py`](../src/stage1/step1_prepare/qc1_input.py)
 **What.** It checks the *input* before the segmentation models run:
 - **Voxel spacing.** Is it plausible? For HiPaS, does it match the spacing table?
 - **Orientation.** Is it the one expected for this dataset (`expected_orientation` in the config)?
@@ -118,7 +129,7 @@ reported as **"QC 1 checks that need masks"**:
 **Why.** A QC 1 flag points back to **preparation**: the dataset, the spacing table or
 `hipas_affine`. It does not point to the segmentation models.
 
-### 3 + 4. TotalSegmentator: [`src/totalseg_runner.py`](../src/totalseg_runner.py)
+### 3 + 4. TotalSegmentator: [`src/stage1/step2_segment/totalseg_runner.py`](../src/stage1/step2_segment/totalseg_runner.py)
 **What.** Runs two TotalSegmentator tasks and keeps their untouched output in `totalseg_raw/<task>/`:
 
 | Task | Gives |
@@ -145,11 +156,11 @@ Details:
 - A `.done` file marks a finished task, so an interrupted run redoes it and doesn't reuse half an
   output.
 
-**Known gap.** TotalSegmentator 2.18 has **no `pulmonary_artery`** class in `total`. So Stage 1
+**Known gap.** TotalSegmentator 2.18 has **no `pulmonary_artery`** class in `total`. So it
 gives the aorta but no main pulmonary artery mask for the planned PA/aorta diameter measurement.
 That is still an open question.
 
-### Derived masks: [`src/masks.py`](../src/masks.py)
+### Derived masks: [`src/stage1/step2_segment/masks.py`](../src/stage1/step2_segment/masks.py)
 **What.** Builds:
 - left lung = 2 left lobes;
 - right lung = 3 right lobes;
@@ -161,7 +172,7 @@ That is still an open question.
   outside the lung mask; QC 2 reports the part inside the lung separately.
 
 The model's four outputs are also kept unchanged in `candidate_av/`. The artery/vein pair is one
-*candidate* method for the later artery/vein stage, not the truth.
+*candidate* method for the artery/vein comparison in Stage 2, not the truth.
 
 Checked on HiPaS 107: the four `lung_vessels` outputs never overlap (one class per voxel), and the
 trachea from `total` touches no vessel voxel. The `total` trachea does share 3.6 mL with
@@ -178,7 +189,7 @@ are kept under the git tag `before-legacy-removal` and in `results/`; the rebuil
 
 Every mask is saved with the CT's own affine and header, so it overlays the CT exactly in 3D Slicer.
 
-### 5. QC 2: [`src/qc2_masks.py`](../src/qc2_masks.py)
+### 5. QC 2: [`src/stage1/step3_qc/qc2_masks.py`](../src/stage1/step3_qc/qc2_masks.py)
 **What.** Checks the saved masks:
 - **Task outputs.** Did every task write all its files?
 - **Per mask:** same grid as the CT; empty or not; only 0/1 values; volume (mL); number of separate
@@ -206,7 +217,7 @@ The same rule applies to every structure, including pulmonary vein, lung arterie
 
 **QC never changes a mask and never stops the pipeline.** It only reads and reports.
 
-### 6. Summary: [`src/summary.py`](../src/summary.py)
+### 6. Summary: [`src/common/summary.py`](../src/common/summary.py)
 **What.** Writes `stage1_done.json` last; its presence means "this case is finished". Adds one row
 to `results/stage1_summary.csv`, and keeps the per-case log and the run log.
 

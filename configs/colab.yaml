@@ -1,4 +1,4 @@
-# Stage 1 configuration for Google Colab (GPU runtime), data on Google Drive.
+# Pipeline configuration for Google Colab (GPU runtime), data on Google Drive.
 # Mount Drive first:  from google.colab import drive; drive.mount('/content/drive')
 # TODO: check these paths against your Drive. HiPaS is in a folder called "HiPas"
 # (sub-folders ct_scan/ct_scan and annotation/annotation/{artery,vein}); the location of
@@ -94,6 +94,7 @@ frangi:                       # reasons and PROVISIONAL notes in default.yaml
   iso_spacing_mm: null
   slab_slices: 64             # Colab has ~12 GB RAM
 
+# QC 2 for the Frangi and Simple_AV_seg outputs (old key name, kept)
 qc_stage2:
   min_component_ml: 1.0
   min_inside_lung: 0.80
@@ -101,7 +102,8 @@ qc_stage2:
   av_percent_of_lung: [0.5, 15]     # PROVISIONAL: artery or vein mask as % of lung volume (each includes central vessels)
   av_max_overlap_percent: 5         # PROVISIONAL: voxels labelled both artery and vein, % of the smaller mask
 
-# Stage 2b: artery/vein separation with Simple_AV_seg (src/av_separation.py, scripts/run_av_seg.py). GPU only.
+# Stage 1, method 3 of 3: artery/vein separation with Simple_AV_seg
+# (src/stage1/step2_segment/av_separation.py, scripts/run_av_seg.py). GPU only.
 # The author's code and weights are NOT copied into this repo; point to them here (or with --repo-dir /
 # --weights-dir; scripts/slurm_av_seg.sh sets both). Relative paths are from the project root.
 simple_av_seg:

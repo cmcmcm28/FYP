@@ -4,7 +4,7 @@
 #   bash scripts/check_avseg_install.sh                 # checks ~/envs/fyp
 #   bash scripts/check_avseg_install.sh ~/envs/other    # another env
 # Prints pip's own dry-run output, then a verdict: SAFE if torch, numpy and nibabel would stay as they are.
-# If it says WOULD CHANGE, do not install into that env: make a separate env (docs/stage2_code_guide.md, 8.5).
+# If it says WOULD CHANGE, do not install into that env: make a separate env (docs/stage1_methods_guide.md, 8.5).
 set -euo pipefail
 
 ENV_DIR="${1:-$HOME/envs/fyp}"

@@ -4,10 +4,11 @@ What: on one case, runs
         A) the author's prediction.py, minimally patched so that it can be imported (patches below),
            exactly as its __main__ block does: HU -> clip((HU+1000)/1600, 0, 1) -> predict_red_scan
            -> predict_whole_av -> artery and vein masks;
-        B) our wrapper (src/av_separation.py, the same code path as scripts/run_av_seg.py);
+        B) our wrapper (src/stage1/step2_segment/av_separation.py, the same code path as
+           scripts/run_av_seg.py);
       and checks that the masks are VOXEL-IDENTICAL. The author's output is one slice shorter when the
       CT has an odd number of slices (the author drops the last slice); there our extra last slice
-      must be empty. Both runs get the same HU array (the CT NIfTI that Stage 1 and the wrapper use).
+      must be empty. Both runs get the same HU array (the CT NIfTI that TotalSegmentator and the wrapper use).
       Separately, for HiPaS, it checks that this NIfTI array equals the raw .npz array the author's
       __main__ loads (so the conversion in prepare.py changes nothing either).
 Why:  the wrapper re-writes the author's orchestration (to load the networks once, keep the logits
@@ -43,8 +44,10 @@ import nibabel as nib
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from src import av_separation, io, prepare
-from src.config import apply_overrides, load_config
+from src.common import io
+from src.common.config import apply_overrides, load_config
+from src.stage1.step1_prepare import prepare
+from src.stage1.step2_segment import av_separation
 
 
 def patch_prediction(repo: Path, weights: Path, out_dir: Path) -> Path:
