@@ -28,6 +28,7 @@ The patches (all needed only to import the file; none changes a computation):
 Usage (project root, venv active, on a GPU node; takes about 2x one case):
     python tests/avseg_equivalence.py --case 107 --repo-dir /path/Simple_AV_seg --weights-dir /path/Simple_HiPaS
     python tests/avseg_equivalence.py --case 107 --no-red-cnn      # the RED-CNN-off variant
+    python tests/avseg_equivalence.py --case 107 --no-deterministic   # PyTorch's default cuDNN settings
 Exit code 0 = identical, 1 = differences (see equivalence.json).
 """
 from __future__ import annotations
@@ -106,27 +107,28 @@ def main() -> None:
     ap.add_argument("--repo-dir")
     ap.add_argument("--weights-dir")
     ap.add_argument("--no-red-cnn", action="store_true")
-    ap.add_argument("--deterministic", action="store_true",
-                    help="cuDNN deterministic algorithms for both runs (try this if the masks differ)")
+    ap.add_argument("--deterministic", action=argparse.BooleanOptionalAction, default=None,
+                    help="repeatable cuDNN settings for both runs (default: simple_av_seg.cudnn_deterministic in "
+                         "the config, on). With --no-deterministic even the author's code differs from itself")
     args = ap.parse_args()
 
     cfg = apply_overrides(load_config(args.config), args.raw_root, args.results_root, args.converted_root)
     if args.ct_dir:
         cfg["datasets"]["hipas"]["layout"]["ct_dir"] = args.ct_dir
     st = av_separation.settings_from_config(cfg["simple_av_seg"], cfg["paths"]["project_root"], args.repo_dir,
-                                            args.weights_dir, False if args.no_red_cnn else None)
+                                            args.weights_dir, False if args.no_red_cnn else None,
+                                            cudnn_deterministic=args.deterministic)
     raw_case = prepare.select_cases(cfg, args.dataset, args.case, None)[0]
     case = prepare.prepare_case(cfg, raw_case)       # the NIfTI CT the pipeline uses (HiPaS: converted copy)
     out_dir = Path(cfg["paths"]["results_root"]) / "_equivalence" / (
         f"{case.dataset}_{case.case_id}" + ("" if st.red_cnn else "_no_redcnn"))
     out_dir.mkdir(parents=True, exist_ok=True)
     report: dict = {"dataset": case.dataset, "case_id": case.case_id, "red_cnn": st.red_cnn,
-                    "deterministic": args.deterministic, "settings": st.as_record()}
+                    "deterministic": st.cudnn_deterministic, "settings": st.as_record()}
 
     import torch
-    if args.deterministic:
-        torch.backends.cudnn.deterministic = True
-        torch.backends.cudnn.benchmark = False
+    av_separation.set_cudnn(st.cudnn_deterministic)      # for the whole process: both runs
+    report["cudnn"] = av_separation.cudnn_record()
     ct = io.load_nifti(case.image)
     hu = np.asanyarray(ct.dataobj)
     report["ct_nifti"] = str(case.image)

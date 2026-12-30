@@ -32,6 +32,7 @@ What: runs the Simple_AV_seg networks ("unofficial implementation" of HiPaS, acc
           axis before step 1 and removed afterwards. Recorded in the done JSON when used.
         * the networks are loaded once per run instead of once per call / per slice (same
           weights, same results).
+        * repeatable GPU runs (config cudnn_deterministic, on by default; see set_cudnn).
 Why:  arteries and veins separately, for the Tier 1 comparison (Stage 2). Running the author's own steps
       (not a re-trained or re-tuned model) makes the result "Simple_AV_seg as published".
 In:   CT (NIfTI, HU) and its affine; the author's repo (models.py, frangi_gpu.py, RED_CNN.ckpt)
@@ -88,6 +89,7 @@ class AVSegSettings:
     red_cnn: bool
     mask_threshold: float
     expected_commit: str
+    cudnn_deterministic: bool = True
 
     def as_record(self) -> dict:
         return asdict(self)
@@ -99,7 +101,8 @@ class AVSegSettings:
 
 def settings_from_config(acfg: dict, project_root: Path, repo_dir: str | None = None,
                          weights_dir: str | None = None, red_cnn: bool | None = None,
-                         mask_threshold: float | None = None) -> AVSegSettings:
+                         mask_threshold: float | None = None,
+                         cudnn_deterministic: bool | None = None) -> AVSegSettings:
     """Settings from the "simple_av_seg" config block; CLI values override. Relative paths are
     taken from the project root, like the other config paths."""
     def absolute(p: str) -> str:
@@ -111,6 +114,8 @@ def settings_from_config(acfg: dict, project_root: Path, repo_dir: str | None = 
         red_cnn=bool(acfg["red_cnn"] if red_cnn is None else red_cnn),
         mask_threshold=float(acfg["mask_threshold"] if mask_threshold is None else mask_threshold),
         expected_commit=acfg.get("expected_commit", AUTHOR_COMMIT),
+        cudnn_deterministic=bool(acfg.get("cudnn_deterministic", True) if cudnn_deterministic is None
+                                 else cudnn_deterministic),
     )
 
 
@@ -127,6 +132,22 @@ def require_gpu() -> str:
             "author's code runs the networks in half precision (fp16) on CUDA. On UM DICC submit it with "
             "scripts/slurm_av_seg.sh (GPU partition); check `nvidia-smi` and that the venv has a CUDA build of torch.")
     return torch.cuda.get_device_name(0)
+
+
+def set_cudnn(deterministic: bool) -> None:
+    """True: cuDNN uses only repeatable algorithms and does not pick them by a speed test, so the same CT
+    gives the same masks every time. False: PyTorch's settings are left as they are. Applies to the whole
+    process, so in tests/avseg_equivalence.py also to the author's code."""
+    import torch
+    if deterministic:
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
+
+
+def cudnn_record() -> dict:
+    """The cuDNN settings in use, read back from PyTorch."""
+    import torch
+    return {"deterministic": torch.backends.cudnn.deterministic, "benchmark": torch.backends.cudnn.benchmark}
 
 
 def check_files(st: AVSegSettings) -> None:
@@ -228,6 +249,7 @@ class SimpleAVSeg:
         self.st = st
         check_files(st)
         self.gpu_name = require_gpu()
+        set_cudnn(st.cudnn_deterministic)
         self.commit = repo_commit(st.repo_dir)
         self.repo_modified = repo_is_modified(st.repo_dir)
         if self.commit != st.expected_commit:

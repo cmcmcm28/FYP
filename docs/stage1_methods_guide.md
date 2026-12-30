@@ -431,6 +431,9 @@ channels are independent, so a voxel can be both; the QC reports how many.
 * **Odd in-plane sizes** (not in HiPaS, always 512 × 512) would crash the author's ×0.5 → ×2
   resampling; one air slice is added before and removed after. Recorded as `padded_axes_0_1`.
 * The networks are loaded once per run, not once per call/slice (same weights, same output).
+* **Repeatable GPU runs** (config `cudnn_deterministic`, on by default): `torch.backends.cudnn` is set to
+  `deterministic = True`, `benchmark = False`, so the same CT gives the same masks every time (8.6). With
+  `false`, PyTorch's defaults are used and masks differ by ~100 voxels from run to run.
 * **No GPU → stop with a message.** There is no CPU path (the author's code is CUDA + fp16).
 
 ### 8.4 Outputs
@@ -441,7 +444,8 @@ results/<dataset>/<case_id>/av/simple_av_seg/      (av/simple_av_seg_no_redcnn/ 
     qc.json, qc.csv, av_seg.log
     av_done.json                             written last: settings, RED-CNN on/off, crop box, whether
                                              the last slice was dropped, timings, GPU peak memory,
-                                             repo commit, CT path, volumes, QC, software versions
+                                             repo commit, CT path, volumes, QC, software versions,
+                                             and `cudnn`: the settings in use, read back from PyTorch
 results/av_simple_av_seg_summary.csv         one row per case (column red_cnn)
 results/logs/av_seg_<time>.log
 ```
@@ -490,6 +494,22 @@ results folder `~/fyp/results/stage1_fullres_noroi` (Simple_AV_seg reads the lun
 The job uses `~/envs/fyp`; for a separate env add it to the export, e.g.
 `sbatch --export=ALL,CASE=107,EQUIV=1,VENV=$HOME/envs/fyp-avseg scripts/slurm_av_seg.sh`.
 
+**NumPy crash on the GPU nodes (CentOS 7).** For large temporary arrays, e.g. `(a + 1000.0) / 1600.0`,
+NumPy calls `backtrace()` to see whether it may reuse the memory; on these nodes that call crashes the
+job. Every SLURM script therefore runs [`scripts/dicc_node_setup.sh`](../scripts/dicc_node_setup.sh) first. It
+1. turns core files off (`ulimit -c 0`);
+2. builds `build/libno_backtrace.so` from [`scripts/no_backtrace.c`](../scripts/no_backtrace.c) if it is missing
+   (a `backtrace()` that finds nothing, so NumPy makes a new array instead: same values, a little more memory);
+3. checks that it loads and exports it with `LD_PRELOAD`;
+4. runs the calculation above with the job's own Python.
+
+If any of this fails, the job stops before the case starts, with a line `ERROR (dicc_node_setup.sh): ...`. A job
+script kept outside this repo needs the same two lines after its `cd ~/fyp/code`:
+```bash
+PY=$HOME/envs/fyp/bin/python
+source scripts/dicc_node_setup.sh
+```
+
 ### 8.6 Equivalence test ([`tests/avseg_equivalence.py`](../tests/avseg_equivalence.py))
 Runs, on one case and in one job, (A) the author's `prediction.py` as its `__main__` block does and
 (B) our wrapper, on the same HU array, and checks the artery and vein masks are **voxel-identical**
@@ -498,12 +518,32 @@ importable it is copied to `results/_equivalence/<ds>_<case>/prediction_patched.
 that do not touch any computation (a missing plotting import replaced by `import os, torch`;
 `from .models` → `from models`; the `CUDA_VISIBLE_DEVICES` line removed; weight paths made absolute).
 The exact diff is saved next to it as `prediction.patch`. For HiPaS it also checks that the NIfTI CT
-array equals the raw `.npz` array. Exit 0 = PASS.
+array equals the raw `.npz` array. Exit 0 = PASS. Both runs use the config's `cudnn_deterministic` (on);
+`--no-deterministic` tests PyTorch's defaults instead.
+
+**Result: with repeatable settings our wrapper is voxel-identical to the author's code** (HiPaS 107, UM DICC,
+V100S, torch 2.5.1, MONAI 1.5.2, our commit `48bdaa6`). Voxels that differ, artery / vein:
+
+| Compared | Default settings | Repeatable settings |
+|---|---|---|
+| ours vs ours | 114 / 97 | 0 / 0 |
+| author vs author | 100 / 90 | 0 / 0 |
+| ours vs author | 89 / 97 and 119 / 94 | 0 / 0 |
+| time per run | 103–107 s | 98–100 s |
+
+With default settings the author's code differs from itself about as much as ours differs from it, so
+those differences come from the GPU settings, not from our wrapper. Repeatable settings were not slower here.
+
+**This shows equivalence, not accuracy**: our masks are the author's masks. How well they match the expert
+labels is a separate question (Stage 2). It is one case on one GPU model; another GPU or library version
+may give slightly different masks.
 
 CPU tests of our additions (orientation, padding, the restored slice, the cut-off, the no-GPU stop):
 `python tests/test_av_separation.py`.
 
 ### 8.7 Status
-Built on 20 Dec 2026. **Not yet run on a GPU**: on the laptop only the CPU tests (7/7 pass), the
-patching of `prediction.py`, and the "files missing" and "no GPU" stops were run. The equivalence
-test, run time and GPU memory are still to be measured on UM DICC.
+Built on 20 Dec 2026. The equivalence test passed on UM DICC for HiPaS 107 (8.6), with the code before
+`src/` was reorganised (`48bdaa6`) and repeatable settings, which are now the default. On the laptop the CPU tests
+pass (9/9). The node setup script was tested on the laptop only (its stops, and jobs starting together);
+the laptop has no CentOS 7 or GPU, so its first job on DICC is the real test. Still to do: accuracy
+against the expert labels, and PARSE/AirRC cases.

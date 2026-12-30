@@ -113,5 +113,8 @@ simple_av_seg:
   expected_commit: "5373c8e3c7a72e7b68ab1530a0915c8acb12b13b"   # checked commit; another one gives a warning
   red_cnn: true             # RED-CNN denoising before segmentation, as in the author's example. Off = a Tier 1
                             # variant (--no-red-cnn), saved to av/simple_av_seg_no_redcnn/.
+  cudnn_deterministic: true # repeatable GPU runs: cuDNN deterministic = True, benchmark = False. false = PyTorch's
+                            # defaults, where even the author's code differs from itself by ~100 voxels per mask
+                            # (HiPaS 107). The values used are recorded in av_done.json.
   mask_threshold: 0.5       # the AUTHOR's cut-off on the logits (logit > 0.5); kept to reproduce the published
                             # behaviour. Not tuned by us. The logits are saved, so another cut-off needs no rerun.

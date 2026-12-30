@@ -14,6 +14,7 @@ import nibabel as nib
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.common.config import PROJECT_ROOT, load_config
 from src.stage1.step1_prepare import prepare
 from src.stage1.step2_segment import av_separation as av
 
@@ -74,6 +75,32 @@ def test_mask_threshold_is_strictly_greater():
     """The author uses pred > 0.5: a logit of exactly 0.5 is not a vessel."""
     a, v = av.masks_from_logits(np.array([0.49, 0.5, 0.51]), np.array([1.0, -1.0, 0.5]), 0.5)
     assert a.tolist() == [False, False, True] and v.tolist() == [True, False, False]
+
+
+def test_repeatable_gpu_runs_are_the_default():
+    """On in both configs and when an older config lacks the option; the config or the caller can switch it off."""
+    for name in ("default.yaml", "colab.yaml"):
+        acfg = load_config(PROJECT_ROOT / "configs" / name)["simple_av_seg"]
+        assert acfg["cudnn_deterministic"] is True
+        assert av.settings_from_config(acfg, PROJECT_ROOT).as_record()["cudnn_deterministic"] is True
+        assert av.settings_from_config(acfg, PROJECT_ROOT, cudnn_deterministic=False).cudnn_deterministic is False
+        assert av.settings_from_config({**acfg, "cudnn_deterministic": False}, PROJECT_ROOT).cudnn_deterministic is False
+        del acfg["cudnn_deterministic"]
+        assert av.settings_from_config(acfg, PROJECT_ROOT).cudnn_deterministic is True
+
+
+def test_set_cudnn_changes_and_records_the_torch_settings():
+    import torch
+    cudnn = torch.backends.cudnn
+    before = cudnn.deterministic, cudnn.benchmark
+    try:
+        cudnn.deterministic, cudnn.benchmark = False, True
+        av.set_cudnn(False)                               # off: nothing is touched
+        assert av.cudnn_record() == {"deterministic": False, "benchmark": True}
+        av.set_cudnn(True)
+        assert av.cudnn_record() == {"deterministic": True, "benchmark": False}
+    finally:
+        cudnn.deterministic, cudnn.benchmark = before
 
 
 def test_no_gpu_gives_a_clear_stop():

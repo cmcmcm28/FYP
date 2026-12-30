@@ -6,4 +6,5 @@ data_converted/
 logs/*
 !logs/.gitkeep
 external/
+build/
 results_*/

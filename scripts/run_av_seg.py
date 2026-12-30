@@ -125,7 +125,7 @@ def process_case(cfg: dict, case: prepare.Case, model: av_separation.SimpleAVSeg
         record = {
             "dataset": case.dataset, "case_id": case.case_id, "status": "done", "method": "simple_av_seg",
             "seconds": round(time.time() - t0, 1), "red_cnn": st.red_cnn, "mask_threshold": st.mask_threshold,
-            "settings": st.as_record(), "processing": info,
+            "settings": st.as_record(), "cudnn": av_separation.cudnn_record(), "processing": info,
             "repo_commit": model.commit, "repo_matches_checked_commit": model.commit == st.expected_commit,
             "ct_nifti": str(inp.ct_path), "ct_found_by": inp.ct_found_by,
             "artery_ml": files.get("artery", {}).get("volume_ml"), "vein_ml": files.get("vein", {}).get("volume_ml"),

@@ -51,6 +51,7 @@ VENV="${VENV:-$HOME/envs/fyp}"
 # pick up another Python from the module system or PATH.
 PY="$VENV/bin/python"
 [[ -x "$PY" ]] || { echo "no Python at $PY (set VENV=...)"; exit 2; }
+source scripts/dicc_node_setup.sh    # avoids the NumPy crash on the GPU nodes; no core files
 "$PY" -c "import torch, monai; print('torch', torch.__version__, 'monai', monai.__version__)"
 echo "=== case ${CASE:-array ${SLURM_ARRAY_TASK_ID:-?}} | ct_dir: ${CT_DIR:-default} | commit: $(git log -1 --oneline)"
 nvidia-smi || true                   # shows the GPU and its memory in the log

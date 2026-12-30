@@ -14,6 +14,8 @@
 #SBATCH --error=/home/user/chinming/fyp/logs/%x_%A_%a.err
 set -euo pipefail
 cd "${CODE_DIR:-$HOME/fyp/code}"
+PY="$HOME/envs/fyp/bin/python"
+source scripts/dicc_node_setup.sh    # avoids the NumPy crash on the GPU nodes; no core files
 
 STEP="${STEP:?use --export=ALL,STEP=stage1 or STEP=avseg}"
 export RESULTS="${RESULTS:-/home/user/chinming/fyp/results/dev10}"

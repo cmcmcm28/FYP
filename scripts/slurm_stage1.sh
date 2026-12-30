@@ -39,6 +39,8 @@ CT_DIR="${CT_DIR:-}"
 # module load python/3.10 cuda/12.1
 source .venv/bin/activate
 python --version                     # tested with 3.10
+PY=python
+source scripts/dicc_node_setup.sh    # avoids the NumPy crash on the DICC GPU nodes; no core files
 
 # Model weights: same folder as used by scripts/download_weights.sh; somewhere persistent.
 export TOTALSEG_HOME_DIR="${TOTALSEG_HOME_DIR:-$HOME/.totalsegmentator}"

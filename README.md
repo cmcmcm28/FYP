@@ -17,6 +17,7 @@ Pipeline/                     (= "fyp/")
 │   │             step3_qc/       qc2_masks.py, qc2_methods.py
 │   └── stage2/   step4_validate/ evaluation.py (placeholder), step5_measure/ (empty for now)
 ├── scripts/      inspect_data.py, run_stage1.py, slurm_stage1.sh, run_frangi.py,
+│                 dicc_node_setup.sh + no_backtrace.c (used by every slurm_*.sh),
 │                 run_av_seg.py, slurm_av_seg.sh, download_avseg.sh, check_avseg_install.sh,
 │                 compare_frangi_gt.py, compare_masks.py (old-vs-new mask check),
 │                 rebuild_stage1_masks.py (masks + QC from saved totalseg_raw, new folder)
@@ -241,6 +242,10 @@ bash scripts/download_avseg.sh               # author's code + weights into exte
 sbatch --export=ALL,CASE=107,EQUIV=1 scripts/slurm_av_seg.sh   # equivalence test first
 sbatch --export=ALL,CASE=107 scripts/slurm_av_seg.sh           # one case
 ```
+* On HiPaS 107 the masks are voxel-identical to the author's code (equivalence, not accuracy; guide 8.6).
+* GPU runs are repeatable by default (config `simple_av_seg.cudnn_deterministic`; recorded in `av_done.json`).
+* Every SLURM script first runs `scripts/dicc_node_setup.sh`, which avoids a NumPy crash on the DICC GPU nodes
+  (CentOS 7) and stops the job with a message if it cannot (guide 8.5).
 * Outputs in `results/<ds>/<case>/av/simple_av_seg/`: `artery.nii.gz`, `vein.nii.gz` (logit > 0.5, the
   author's cut-off), `artery_logit.nii.gz`, `vein_logit.nii.gz`, `qc.json/csv`, `av_done.json` (with the
   author's repo commit); one row per case in `results/av_simple_av_seg_summary.csv`.
